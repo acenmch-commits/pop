@@ -20,20 +20,19 @@
 
 坐标使用屏幕像素，屏幕左上角为原点。点击动作只使用起点坐标；滑动动作会从起点滑到终点。需要停止时，点击悬浮控制球或回到应用点击“立即停止”。
 
-## GitHub Actions 打包
+## GitHub Actions 打包与长期签名
 
-推送到 main、创建 PR 或手动运行 Actions 的 Android APK 工作流，都会生成 APK Artifact。构建使用 JDK 17、Gradle 8.2.1 和 Android Gradle Plugin 8.2.0。
+主分支推送和手动运行工作流时，默认只构建一个 **Release APK**，并且必须使用同一把长期签名密钥。若签名密钥缺失、格式错误、密码错误或别名不匹配，工作流会直接失败，不会悄悄生成未签名 APK。
 
-- app-debug.apk：用于日常测试。
-- release APK：配置签名密钥后生成正式签名版本；未配置密钥时会生成未签名版本。
+Pull Request 工作流只构建 Debug APK 用于编译检查，不读取 Release 签名 Secrets。
 
-在仓库 **Settings → Secrets and variables → Actions → New repository secret** 中添加以下 4 项：
+在仓库 **Settings → Secrets and variables → Actions → New repository secret** 中配置以下 4 项：
 
 | Secret 名称 | 内容 |
 | --- | --- |
-| KEYSTORE_BASE64 | pop-release.jks 文件的 Base64 文本 |
+| KEYSTORE_BASE64 | 原始 pop-release.jks 文件的 Base64 文本 |
 | KEYSTORE_PASSWORD | 密钥库密码 |
-| KEY_ALIAS | pop-release |
+| KEY_ALIAS | `pop-release` |
 | KEY_PASSWORD | 密钥密码 |
 
 Windows PowerShell 可用以下命令生成 Base64 文本：
@@ -42,14 +41,15 @@ Windows PowerShell 可用以下命令生成 Base64 文本：
 [Convert]::ToBase64String([IO.File]::ReadAllBytes("pop-release.jks"))
 ~~~
 
-完成 Secrets 配置后，在 Actions 中重新运行 Android APK 工作流，下载带签名的 release APK。**不要把 JKS、密码或 key.properties 提交到 Git 仓库。**
+配置后，推送到 main 或在 Actions 中手动运行 **Android APK** 工作流，下载唯一的 `Pop-Autoclicker.apk`。不要把 JKS、密码或 key.properties 提交到 Git 仓库，也不要重新生成一把密钥替换它。
 
 ## 后续升级
 
-- 保持 applicationId = com.example.autoclicker 不变。
-- 保留同一份 pop-release.jks 及相同的签名 Secrets；丢失密钥后，已安装版本将无法通过普通 APK 覆盖升级。
-- 每次发布升级时，在 app/build.gradle.kts 中递增 versionCode，并更新 versionName。
-- 修改代码并推送到 main，GitHub Actions 会自动打包。
+- 保持 applicationId = `com.example.autoclicker` 不变。
+- 永久保留同一份 `pop-release.jks` 及其密码和别名；后续每个版本都必须使用这把密钥签名。
+- 丢失或更换签名密钥后，已安装版本将无法通过普通 APK 覆盖升级。
+- 每次发布升级时，在 `app/build.gradle.kts` 中递增 `versionCode`，并更新 `versionName`。
+- 修改代码并推送到 main，GitHub Actions 会自动打包签名版 APK。
 
 ## 64 位说明
 
