@@ -44,9 +44,26 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/pop-release.jks"
-            echo "KEYSTORE_PATH=$RUNNER_TEMP/pop-release.jks" >> "$GITHUB_ENV"
-            echo "Release signing key configured."
+            KEYSTORE_FILE="$RUNNER_TEMP/pop-release.jks"
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_FILE"
+
+            if [ ! -s "$KEYSTORE_FILE" ]; then
+              echo "::error::The decoded keystore file is empty. Re-create KEYSTORE_BASE64 from the binary pop-release.jks file."
+              exit 1
+            fi
+
+            if ! keytool -list -keystore "$KEYSTORE_FILE" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null 2>&1; then
+              echo "::error::KEYSTORE_BASE64 does not decode to a readable JKS keystore, or KEYSTORE_PASSWORD/KEY_ALIAS is incorrect. Replace the secret with the exact Base64 contents of pop-release.jks."
+              exit 1
+            fi
+
+            if ! keytool -certreq -alias "$KEY_ALIAS" -keypass "$KEY_PASSWORD" -keystore "$KEYSTORE_FILE" -storepass "$KEYSTORE_PASSWORD" -file "$RUNNER_TEMP/pop-signing-check.csr" >/dev/null 2>&1; then
+              echo "::error::The keystore was read, but KEY_PASSWORD could not unlock the selected private key. Check KEY_PASSWORD."
+              exit 1
+            fi
+
+            echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+            echo "Release signing keystore and private key validated."
           else
             echo "Release signing secrets are not configured; release APK will be unsigned."
           fi
