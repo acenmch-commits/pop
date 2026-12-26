@@ -63,6 +63,7 @@ class AutoClickService : AccessibilityService() {
     private var settingsPanelContent: LinearLayout? = null
     private var floatingUiHiddenForCapture = false
     private var floatingVisibilityBeforeCapture = View.VISIBLE
+    private var panelVisibilityBeforeCapture = View.VISIBLE
     private var captureOverlay: View? = null
     private val recordingPoints = mutableListOf<ClickStep>()
     private var recordingStatus: TextView? = null
@@ -517,7 +518,6 @@ class AutoClickService : AccessibilityService() {
             Toast.makeText(this, "图片识别需要 Android 11 或更高版本", Toast.LENGTH_LONG).show()
             return
         }
-        removeSettingsPanel()
         captureScreenshotWithoutFloatingUi(restoreAfterCapture = false) { bitmap ->
             if (bitmap == null) {
                 restoreFloatingUiAfterCapture()
@@ -538,7 +538,6 @@ class AutoClickService : AccessibilityService() {
         restoreAfterCapture: Boolean,
         onCaptured: (Bitmap?) -> Unit
     ) {
-        removeSettingsPanel()
         hideFloatingUiForCapture()
         handler.postDelayed({
             captureScreenshot { bitmap ->
@@ -551,14 +550,17 @@ class AutoClickService : AccessibilityService() {
     private fun hideFloatingUiForCapture() {
         if (!floatingUiHiddenForCapture) {
             floatingVisibilityBeforeCapture = floatingRoot?.visibility ?: View.VISIBLE
+            panelVisibilityBeforeCapture = settingsPanel?.visibility ?: View.VISIBLE
             floatingUiHiddenForCapture = true
         }
         floatingRoot?.visibility = View.GONE
+        settingsPanel?.visibility = View.GONE
     }
 
     private fun restoreFloatingUiAfterCapture() {
         if (!floatingUiHiddenForCapture) return
         floatingRoot?.visibility = floatingVisibilityBeforeCapture
+        settingsPanel?.visibility = panelVisibilityBeforeCapture
         floatingUiHiddenForCapture = false
     }
 
@@ -761,15 +763,15 @@ class AutoClickService : AccessibilityService() {
     }
 
     private fun removeSettingsPanel() {
-        val panel = settingsPanel ?: return
-        runCatching { windowManager?.removeViewImmediate(panel) }
+        val panel = settingsPanel
+        if (panel != null) runCatching { windowManager?.removeViewImmediate(panel) }
         settingsPanel = null
         settingsPanelContent = null
     }
 
     private fun removeCaptureOverlay() {
         val overlay = captureOverlay ?: return
-        runCatching { windowManager?.removeView(overlay) }
+        runCatching { windowManager?.removeViewImmediate(overlay) }
         captureOverlay = null
         recordingStatus = null
     }
