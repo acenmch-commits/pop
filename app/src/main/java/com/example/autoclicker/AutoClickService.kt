@@ -491,7 +491,7 @@ class AutoClickService : AccessibilityService() {
             return
         }
         try {
-            takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback() {
+            takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
                 override fun onSuccess(result: ScreenshotResult) {
                     var copy: Bitmap? = null
                     try {
