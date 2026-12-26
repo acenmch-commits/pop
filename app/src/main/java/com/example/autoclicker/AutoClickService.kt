@@ -60,6 +60,9 @@ class AutoClickService : AccessibilityService() {
     private var floatingRoot: LinearLayout? = null
     private var floatingButton: TextView? = null
     private var settingsPanel: View? = null
+    private var settingsPanelContent: LinearLayout? = null
+    private var floatingUiHiddenForCapture = false
+    private var floatingVisibilityBeforeCapture = View.VISIBLE
     private var captureOverlay: View? = null
     private val recordingPoints = mutableListOf<ClickStep>()
     private var recordingStatus: TextView? = null
@@ -122,8 +125,8 @@ class AutoClickService : AccessibilityService() {
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
             setPadding(dp(10), dp(9), dp(12), dp(9))
-            setOnClickListener { showControlPanel() }
-            contentDescription = "打开悬浮设置"
+            setOnClickListener { toggleControlPanel() }
+            contentDescription = "打开或关闭悬浮设置"
         }
         root.addView(main)
         root.addView(settings)
@@ -192,50 +195,105 @@ class AutoClickService : AccessibilityService() {
             Toast.makeText(this, "请先开启悬浮窗权限", Toast.LENGTH_SHORT).show()
             return
         }
-        removeSettingsPanel()
+        if (settingsPanel != null) return
 
-        val outer = ScrollView(this).apply {
-            isFillViewport = true
-            background = rounded(Color.rgb(250, 251, 254), 18)
-            elevation = dp(12).toFloat()
-        }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(12), dp(14), dp(12))
         }
-        outer.addView(content)
-        content.addView(panelText("Pop 控制面板", 19f, true))
-        content.addView(panelText("运行模式", 13f, false))
-        content.addView(panelButton("单点连续点击" + modeMark(AutomationMode.SINGLE)) {
-            AutomationStore.saveMode(this, AutomationMode.SINGLE)
+        val outer = ScrollView(this).apply {
+            isFillViewport = true
+            background = rounded(Color.rgb(250, 251, 254), 18)
+            elevation = dp(12).toFloat()
+            addView(content)
+        }
+        settingsPanel = outer
+        settingsPanelContent = content
+        showModeSelectionPanel()
+
+        val params = WindowManager.LayoutParams(
+            dp(320),
+            dp(560),
+            overlayType(),
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = dp(12)
+            y = dp(100)
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        }
+        runCatching { windowManager?.addView(outer, params) }
+            .onFailure {
+                settingsPanel = null
+                settingsPanelContent = null
+                Toast.makeText(this, "无法显示悬浮设置面板", Toast.LENGTH_SHORT).show()
+            }
+    }
+
+    fun toggleControlPanel() {
+        if (settingsPanel != null) {
+            removeSettingsPanel()
+        } else {
             showControlPanel()
+        }
+    }
+
+    private fun showModeSelectionPanel() {
+        val content = settingsPanelContent ?: return
+        content.removeAllViews()
+        content.addView(panelText("Pop 控制面板", 19f, true))
+        content.addView(panelText("先选择运行模式", 13f, false))
+        content.addView(panelButton("单点连续点击" + modeMark(AutomationMode.SINGLE)) {
+            showModeSettingsPanel(AutomationMode.SINGLE)
         })
         content.addView(panelButton("固定点位顺序点击" + modeMark(AutomationMode.SEQUENCE)) {
-            AutomationStore.saveMode(this, AutomationMode.SEQUENCE)
-            showControlPanel()
+            showModeSettingsPanel(AutomationMode.SEQUENCE)
         })
         content.addView(panelButton("图片区域识别点击" + modeMark(AutomationMode.IMAGE)) {
-            AutomationStore.saveMode(this, AutomationMode.IMAGE)
-            showControlPanel()
+            showModeSettingsPanel(AutomationMode.IMAGE)
         })
+        content.addView(panelButton("关闭面板") { removeSettingsPanel() })
+    }
 
-        val point = AutomationStore.singlePoint(this)
-        val pointLabel = if (point.first >= 0f && point.second >= 0f) {
-            point.first.toInt().toString() + ", " + point.second.toInt()
-        } else {
-            "尚未设置"
+    private fun showModeSettingsPanel(mode: AutomationMode) {
+        AutomationStore.saveMode(this, mode)
+        val content = settingsPanelContent ?: return
+        content.removeAllViews()
+        val modeTitle = when (mode) {
+            AutomationMode.SINGLE -> "单点连续点击设置"
+            AutomationMode.SEQUENCE -> "固定点位顺序点击设置"
+            AutomationMode.IMAGE -> "图片识别点击设置"
         }
-        content.addView(panelText("单点位置：" + pointLabel, 12f, false))
-        content.addView(panelButton("选取单点位置") { beginPointSelection() })
-        content.addView(panelButton("录制固定点位（按顺序点按，完成后保存）") {
-            AutomationStore.saveMode(this, AutomationMode.SEQUENCE)
-            beginRecording()
-        })
-        val templateStatus = if (AutomationStore.hasTemplate(this)) "已保存识别模板" else "尚未选择目标"
-        content.addView(panelButton("截屏并框选识别目标（" + templateStatus + "）") {
-            AutomationStore.saveMode(this, AutomationMode.IMAGE)
-            captureAndSelectTemplate()
-        })
+        content.addView(panelText("Pop 控制面板", 19f, true))
+        content.addView(panelText(modeTitle, 14f, true))
+        content.addView(panelButton("← 返回选择模式") { showModeSelectionPanel() })
+
+        when (mode) {
+            AutomationMode.SINGLE -> {
+                val point = AutomationStore.singlePoint(this)
+                val pointLabel = if (point.first >= 0f && point.second >= 0f) {
+                    point.first.toInt().toString() + ", " + point.second.toInt()
+                } else "尚未设置"
+                content.addView(panelText("当前点击位置：" + pointLabel, 12f, false))
+                content.addView(panelButton("选取单点位置") { beginPointSelection() })
+            }
+            AutomationMode.SEQUENCE -> {
+                val count = AutomationStore.loadSteps(this).size
+                content.addView(panelText("已保存 " + count + " 个固定点位 / 动作", 12f, false))
+                content.addView(panelButton("录制或重新录制固定点位") { beginRecording() })
+            }
+            AutomationMode.IMAGE -> {
+                val templateStatus = if (AutomationStore.hasTemplate(this)) "已保存识别模板" else "尚未选择目标"
+                content.addView(panelText("识别目标：" + templateStatus, 12f, false))
+                content.addView(panelButton("截屏并框选识别目标") { captureAndSelectTemplate() })
+                content.addView(panelText(
+                    "图片识别需要 Android 11 或更高版本。截图后拖动框选要识别的图像区域。",
+                    11f, false
+                ))
+            }
+        }
 
         content.addView(panelText("点击间隔（毫秒，数值越小越快）", 12f, false))
         val intervalInput = panelInput(AutomationStore.intervalMs(this).toString())
@@ -244,52 +302,39 @@ class AutoClickService : AccessibilityService() {
         val jitterInput = panelInput(AutomationStore.randomDelayMs(this).toString())
         content.addView(jitterInput)
         content.addView(panelText(
-            "随机延迟会在每次动作后增加 0 到上限之间的随机等待，仅用于时间变化；不代表或保证绕过任何平台检测。",
+            "随机延迟只改变等待时间，不代表或保证绕过任何平台检测。",
             11f, false
         ))
         content.addView(panelButton("保存速度设置") {
             savePanelSettings(intervalInput, jitterInput)
         })
         content.addView(panelButton(if (running) "■ 停止任务" else "▶ 保存并开始") {
-            savePanelSettings(intervalInput, jitterInput)
-            if (running) stopAutomation() else startAutomation()
-            removeSettingsPanel()
+            if (savePanelSettings(intervalInput, jitterInput)) {
+                if (running) stopAutomation() else startAutomation()
+                removeSettingsPanel()
+            }
         })
         content.addView(panelButton("关闭面板") { removeSettingsPanel() })
+    }
 
-        settingsPanel = outer
-        val params = WindowManager.LayoutParams(
-            dp(320),
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            overlayType(),
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = dp(12)
-            y = dp(230)
-            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-        }
-        runCatching { windowManager?.addView(outer, params) }
-            .onFailure {
-                settingsPanel = null
-                Toast.makeText(this, "无法显示悬浮设置面板", Toast.LENGTH_SHORT).show()
-            }
+    private fun reopenSettingsForMode(mode: AutomationMode) {
+        if (settingsPanel == null) showControlPanel()
+        showModeSettingsPanel(mode)
     }
 
     private fun modeMark(mode: AutomationMode): String =
         if (AutomationStore.mode(this) == mode) "  ✓" else ""
 
-    private fun savePanelSettings(intervalInput: EditText, jitterInput: EditText) {
+    private fun savePanelSettings(intervalInput: EditText, jitterInput: EditText): Boolean {
         val interval = intervalInput.text.toString().toLongOrNull()
         val jitter = jitterInput.text.toString().toLongOrNull()
         if (interval == null || interval < 60L || jitter == null || jitter < 0L) {
             Toast.makeText(this, "间隔至少 60 毫秒，随机延迟不能为负数", Toast.LENGTH_LONG).show()
-            return
+            return false
         }
         AutomationStore.saveClickSettings(this, interval, jitter)
         Toast.makeText(this, "速度设置已保存", Toast.LENGTH_SHORT).show()
+        return true
     }
 
     private fun startAutomation() {
@@ -351,6 +396,7 @@ class AutoClickService : AccessibilityService() {
         running = false
         imageCheckInFlight = false
         handler.removeCallbacksAndMessages(null)
+        restoreFloatingUiAfterCapture()
         updateFloatingControl()
     }
 
@@ -405,26 +451,24 @@ class AutoClickService : AccessibilityService() {
         handler.postDelayed({
             if (!running || imageCheckInFlight) return@postDelayed
             imageCheckInFlight = true
-            floatingRoot?.visibility = View.GONE
-            captureScreenshot { frame ->
-                floatingRoot?.visibility = View.VISIBLE
+            captureScreenshotWithoutFloatingUi(restoreAfterCapture = true) { frame ->
                 if (!running) {
                     frame?.recycle()
                     imageCheckInFlight = false
-                    return@captureScreenshot
+                    return@captureScreenshotWithoutFloatingUi
                 }
                 if (frame == null) {
                     imageCheckInFlight = false
                     stopAutomation()
                     Toast.makeText(this, "截屏失败，图片识别已停止", Toast.LENGTH_LONG).show()
-                    return@captureScreenshot
+                    return@captureScreenshotWithoutFloatingUi
                 }
                 val template = templateBitmap
                 if (template == null) {
                     frame.recycle()
                     imageCheckInFlight = false
                     stopAutomation()
-                    return@captureScreenshot
+                    return@captureScreenshotWithoutFloatingUi
                 }
                 matcherExecutor.execute {
                     val match = runCatching { ImageMatcher.findMatch(frame, template) }.getOrNull()
@@ -474,15 +518,48 @@ class AutoClickService : AccessibilityService() {
             return
         }
         removeSettingsPanel()
-        floatingRoot?.visibility = View.GONE
-        captureScreenshot { bitmap ->
-            floatingRoot?.visibility = View.VISIBLE
+        captureScreenshotWithoutFloatingUi(restoreAfterCapture = false) { bitmap ->
             if (bitmap == null) {
+                restoreFloatingUiAfterCapture()
                 Toast.makeText(this, "截屏失败，请确认无障碍服务已开启", Toast.LENGTH_LONG).show()
+                reopenSettingsForMode(AutomationMode.IMAGE)
             } else {
                 showCropOverlay(bitmap)
             }
         }
+    }
+
+    /**
+     * WindowManager removal/visibility changes are committed asynchronously by the
+     * compositor. Wait a frame window before requesting the screenshot so Pop's
+     * panel and floating controls cannot be captured in the target image.
+     */
+    private fun captureScreenshotWithoutFloatingUi(
+        restoreAfterCapture: Boolean,
+        onCaptured: (Bitmap?) -> Unit
+    ) {
+        removeSettingsPanel()
+        hideFloatingUiForCapture()
+        handler.postDelayed({
+            captureScreenshot { bitmap ->
+                if (restoreAfterCapture) restoreFloatingUiAfterCapture()
+                onCaptured(bitmap)
+            }
+        }, 280L)
+    }
+
+    private fun hideFloatingUiForCapture() {
+        if (!floatingUiHiddenForCapture) {
+            floatingVisibilityBeforeCapture = floatingRoot?.visibility ?: View.VISIBLE
+            floatingUiHiddenForCapture = true
+        }
+        floatingRoot?.visibility = View.GONE
+    }
+
+    private fun restoreFloatingUiAfterCapture() {
+        if (!floatingUiHiddenForCapture) return
+        floatingRoot?.visibility = floatingVisibilityBeforeCapture
+        floatingUiHiddenForCapture = false
     }
 
     private fun captureScreenshot(onCaptured: (Bitmap?) -> Unit) {
@@ -536,6 +613,8 @@ class AutoClickService : AccessibilityService() {
                 Toast.makeText(this, "选取区域太小，请重新框选", Toast.LENGTH_SHORT).show()
             }
             bitmap.recycle()
+            restoreFloatingUiAfterCapture()
+            reopenSettingsForMode(AutomationMode.IMAGE)
         }
         root.addView(cropView, FrameLayout.LayoutParams(-1, -1))
         val header = LinearLayout(this).apply {
@@ -548,6 +627,8 @@ class AutoClickService : AccessibilityService() {
         header.addView(panelButton("取消") {
             removeCaptureOverlay()
             bitmap.recycle()
+            restoreFloatingUiAfterCapture()
+            reopenSettingsForMode(AutomationMode.IMAGE)
         })
         root.addView(header, FrameLayout.LayoutParams(-1, dp(48), Gravity.TOP))
         captureOverlay = root
@@ -555,7 +636,9 @@ class AutoClickService : AccessibilityService() {
             .onFailure {
                 captureOverlay = null
                 bitmap.recycle()
+                restoreFloatingUiAfterCapture()
                 Toast.makeText(this, "无法显示截图选区", Toast.LENGTH_SHORT).show()
+                reopenSettingsForMode(AutomationMode.IMAGE)
             }
     }
 
@@ -567,8 +650,12 @@ class AutoClickService : AccessibilityService() {
                 AutomationStore.saveSinglePoint(this, x, y)
                 removeCaptureOverlay()
                 Toast.makeText(this, "单点已设置：" + x.toInt() + ", " + y.toInt(), Toast.LENGTH_SHORT).show()
+                reopenSettingsForMode(AutomationMode.SINGLE)
             },
-            onCancel = { removeCaptureOverlay() }
+            onCancel = {
+                removeCaptureOverlay()
+                reopenSettingsForMode(AutomationMode.SINGLE)
+            }
         )
     }
 
@@ -611,10 +698,12 @@ class AutoClickService : AccessibilityService() {
             val count = recordingPoints.size
             removeCaptureOverlay()
             Toast.makeText(this, "已保存 " + count + " 个点位", Toast.LENGTH_SHORT).show()
+            reopenSettingsForMode(AutomationMode.SEQUENCE)
         }, LinearLayout.LayoutParams(0, -2, 1f))
         controls.addView(panelButton("取消") {
             recordingPoints.clear()
             removeCaptureOverlay()
+            reopenSettingsForMode(AutomationMode.SEQUENCE)
         }, LinearLayout.LayoutParams(0, -2, 1f))
         toolbar.addView(controls)
         root.addView(toolbar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
@@ -673,8 +762,9 @@ class AutoClickService : AccessibilityService() {
 
     private fun removeSettingsPanel() {
         val panel = settingsPanel ?: return
-        runCatching { windowManager?.removeView(panel) }
+        runCatching { windowManager?.removeViewImmediate(panel) }
         settingsPanel = null
+        settingsPanelContent = null
     }
 
     private fun removeCaptureOverlay() {
