@@ -3,19 +3,35 @@ package com.example.autoclicker
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
+import android.text.InputType
 import android.widget.Toast
+import java.util.concurrent.Executors
+import kotlin.math.abs
+import kotlin.random.Random
 
 class AutoClickService : AccessibilityService() {
     companion object {
@@ -29,14 +45,24 @@ class AutoClickService : AccessibilityService() {
     }
 
     private val handler = Handler(Looper.getMainLooper())
+    private val matcherExecutor = Executors.newSingleThreadExecutor()
     private var steps: List<ClickStep> = emptyList()
     private var intervalMs: Long = 500L
+    private var randomDelayMs: Long = 0L
     private var repeatLimit: Int = 0
     private var completedLoops: Int = 0
     private var currentStep: Int = 0
+    private var activeMode = AutomationMode.SINGLE
+    private var imageCheckInFlight = false
+    private var templateBitmap: Bitmap? = null
 
     private var windowManager: WindowManager? = null
-    private var floatingView: TextView? = null
+    private var floatingRoot: LinearLayout? = null
+    private var floatingButton: TextView? = null
+    private var settingsPanel: View? = null
+    private var captureOverlay: View? = null
+    private val recordingPoints = mutableListOf<ClickStep>()
+    private var recordingStatus: TextView? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -46,7 +72,7 @@ class AutoClickService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Events are intentionally ignored. This service only dispatches user-configured gestures.
+        // The service does not inspect accessibility-node text or window content.
     }
 
     override fun onInterrupt() {
@@ -55,104 +81,13 @@ class AutoClickService : AccessibilityService() {
 
     override fun onDestroy() {
         stopAutomation()
+        removeSettingsPanel()
+        removeCaptureOverlay()
         removeFloatingControl()
+        templateBitmap?.recycle()
+        matcherExecutor.shutdownNow()
         if (instance === this) instance = null
         super.onDestroy()
-    }
-
-    fun startAutomation() {
-        if (running) {
-            Toast.makeText(this, "连点任务已经在运行", Toast.LENGTH_SHORT).show()
-            return
-        }
-        steps = AutomationStore.loadSteps(this)
-        if (steps.isEmpty()) {
-            Toast.makeText(this, "没有可执行的动作步骤", Toast.LENGTH_SHORT).show()
-            return
-        }
-        intervalMs = AutomationStore.intervalMs(this)
-        repeatLimit = AutomationStore.repeatCount(this)
-        currentStep = 0
-        completedLoops = 0
-        running = true
-        updateFloatingControl()
-        executeCurrentStep()
-    }
-
-    fun stopAutomation() {
-        if (!running) {
-            updateFloatingControl()
-            return
-        }
-        running = false
-        handler.removeCallbacksAndMessages(null)
-        updateFloatingControl()
-    }
-
-    private fun executeCurrentStep() {
-        if (!running) return
-        if (steps.isEmpty()) {
-            stopAutomation()
-            return
-        }
-
-        val step = steps[currentStep]
-        val path = Path().apply {
-            moveTo(step.x1, step.y1)
-            if (step.action == StepAction.SWIPE) {
-                lineTo(step.x2, step.y2)
-            } else {
-                lineTo(step.x1, step.y1)
-            }
-        }
-        val duration = if (step.action == StepAction.CLICK) {
-            step.durationMs.coerceIn(40L, 500L)
-        } else {
-            step.durationMs.coerceIn(80L, 10_000L)
-        }
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, duration))
-            .build()
-
-        val accepted = dispatchGesture(
-            gesture,
-            object : GestureResultCallback() {
-                override fun onCompleted(gestureDescription: GestureDescription?) {
-                    if (!running) return
-                    currentStep += 1
-                    if (currentStep >= steps.size) {
-                        currentStep = 0
-                        completedLoops += 1
-                        if (repeatLimit > 0 && completedLoops >= repeatLimit) {
-                            running = false
-                            updateFloatingControl()
-                            Toast.makeText(
-                                this@AutoClickService,
-                                "动作序列已完成",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                            return
-                        }
-                    }
-                    handler.postDelayed({ executeCurrentStep() }, intervalMs)
-                }
-
-                override fun onCancelled(gestureDescription: GestureDescription?) {
-                    stopAutomation()
-                    Toast.makeText(
-                        this@AutoClickService,
-                        "手势被系统取消，任务已停止",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-            },
-            null
-        )
-
-        if (!accepted) {
-            stopAutomation()
-            Toast.makeText(this, "系统未接受手势，请确认无障碍服务已开启", Toast.LENGTH_LONG).show()
-        }
     }
 
     fun refreshFloatingControl() {
@@ -160,36 +95,42 @@ class AutoClickService : AccessibilityService() {
             removeFloatingControl()
             return
         }
-        if (floatingView != null) {
+        if (floatingRoot != null) {
             updateFloatingControl()
             return
         }
 
-        val wm = windowManager ?: return
-        val view = TextView(this).apply {
-            textSize = 13f
-            setTextColor(Color.WHITE)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(44, 53, 75))
-                cornerRadius = dp(24).toFloat()
-                setStroke(dp(1), Color.rgb(116, 129, 160))
-            }
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            background = rounded(Color.rgb(35, 43, 62), 28)
             elevation = dp(8).toFloat()
         }
-
-        val overlayType = if (android.os.Build.VERSION.SDK_INT >= 26) {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        } else {
-            @Suppress("DEPRECATION")
-            WindowManager.LayoutParams.TYPE_PHONE
+        val main = TextView(this).apply {
+            text = "▶"
+            textSize = 16f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(9), dp(14), dp(9))
+            setOnClickListener { toggleAutomation() }
+            contentDescription = "开始或停止自动点击"
         }
-
+        val settings = TextView(this).apply {
+            text = "⚙"
+            textSize = 17f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(9), dp(12), dp(9))
+            setOnClickListener { showControlPanel() }
+            contentDescription = "打开悬浮设置"
+        }
+        root.addView(main)
+        root.addView(settings)
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
-            overlayType,
+            overlayType(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
@@ -200,63 +141,678 @@ class AutoClickService : AccessibilityService() {
             y = dp(180)
         }
 
-        var downRawX = 0f
-        var downRawY = 0f
+        var downX = 0f
+        var downY = 0f
         var startX = 0
         var startY = 0
         var moved = false
-        view.setOnTouchListener { _, event ->
+        val dragTouch = View.OnTouchListener { view, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    downRawX = event.rawX
-                    downRawY = event.rawY
+                    downX = event.rawX
+                    downY = event.rawY
                     startX = params.x
                     startY = params.y
                     moved = false
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = (event.rawX - downRawX).toInt()
-                    val dy = (event.rawY - downRawY).toInt()
-                    if (kotlin.math.abs(dx) + kotlin.math.abs(dy) > dp(5)) moved = true
-                    params.x = startX + dx
-                    params.y = startY + dy
-                    runCatching { wm.updateViewLayout(view, params) }
+                    val dx = (event.rawX - downX).toInt()
+                    val dy = (event.rawY - downY).toInt()
+                    if (abs(dx) + abs(dy) > dp(5)) moved = true
+                    if (moved) {
+                        params.x = startX + dx
+                        params.y = startY + dy
+                        runCatching { windowManager?.updateViewLayout(root, params) }
+                    }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (!moved) toggleAutomation()
+                    if (!moved) view.performClick()
                     true
                 }
                 else -> true
             }
         }
+        main.setOnTouchListener(dragTouch)
+        settings.setOnTouchListener(dragTouch)
 
-        floatingView = view
-        runCatching { wm.addView(view, params) }
-            .onFailure { floatingView = null }
+        floatingRoot = root
+        floatingButton = main
+        runCatching { windowManager?.addView(root, params) }
+            .onFailure {
+                floatingRoot = null
+                floatingButton = null
+            }
         updateFloatingControl()
+    }
+
+    fun showControlPanel() {
+        if (!Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, "请先开启悬浮窗权限", Toast.LENGTH_SHORT).show()
+            return
+        }
+        removeSettingsPanel()
+
+        val outer = ScrollView(this).apply {
+            isFillViewport = true
+            background = rounded(Color.rgb(250, 251, 254), 18)
+            elevation = dp(12).toFloat()
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+        outer.addView(content)
+        content.addView(panelText("Pop 控制面板", 19f, true))
+        content.addView(panelText("运行模式", 13f, false))
+        content.addView(panelButton("单点连续点击" + modeMark(AutomationMode.SINGLE)) {
+            AutomationStore.saveMode(this, AutomationMode.SINGLE)
+            showControlPanel()
+        })
+        content.addView(panelButton("固定点位顺序点击" + modeMark(AutomationMode.SEQUENCE)) {
+            AutomationStore.saveMode(this, AutomationMode.SEQUENCE)
+            showControlPanel()
+        })
+        content.addView(panelButton("图片区域识别点击" + modeMark(AutomationMode.IMAGE)) {
+            AutomationStore.saveMode(this, AutomationMode.IMAGE)
+            showControlPanel()
+        })
+
+        val point = AutomationStore.singlePoint(this)
+        val pointLabel = if (point.first >= 0f && point.second >= 0f) {
+            point.first.toInt().toString() + ", " + point.second.toInt()
+        } else {
+            "尚未设置"
+        }
+        content.addView(panelText("单点位置：" + pointLabel, 12f, false))
+        content.addView(panelButton("选取单点位置") { beginPointSelection() })
+        content.addView(panelButton("录制固定点位（按顺序点按，完成后保存）") {
+            AutomationStore.saveMode(this, AutomationMode.SEQUENCE)
+            beginRecording()
+        })
+        val templateStatus = if (AutomationStore.hasTemplate(this)) "已保存识别模板" else "尚未选择目标"
+        content.addView(panelButton("截屏并框选识别目标（" + templateStatus + "）") {
+            AutomationStore.saveMode(this, AutomationMode.IMAGE)
+            captureAndSelectTemplate()
+        })
+
+        content.addView(panelText("点击间隔（毫秒，数值越小越快）", 12f, false))
+        val intervalInput = panelInput(AutomationStore.intervalMs(this).toString())
+        content.addView(intervalInput)
+        content.addView(panelText("随机额外延迟上限（毫秒，0 = 关闭）", 12f, false))
+        val jitterInput = panelInput(AutomationStore.randomDelayMs(this).toString())
+        content.addView(jitterInput)
+        content.addView(panelText(
+            "随机延迟会在每次动作后增加 0 到上限之间的随机等待，仅用于时间变化；不代表或保证绕过任何平台检测。",
+            11f, false
+        ))
+        content.addView(panelButton("保存速度设置") {
+            savePanelSettings(intervalInput, jitterInput)
+        })
+        content.addView(panelButton(if (running) "■ 停止任务" else "▶ 保存并开始") {
+            savePanelSettings(intervalInput, jitterInput)
+            if (running) stopAutomation() else startAutomation()
+            removeSettingsPanel()
+        })
+        content.addView(panelButton("关闭面板") { removeSettingsPanel() })
+
+        settingsPanel = outer
+        val params = WindowManager.LayoutParams(
+            dp(320),
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayType(),
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = dp(12)
+            y = dp(230)
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        }
+        runCatching { windowManager?.addView(outer, params) }
+            .onFailure {
+                settingsPanel = null
+                Toast.makeText(this, "无法显示悬浮设置面板", Toast.LENGTH_SHORT).show()
+            }
+    }
+
+    private fun modeMark(mode: AutomationMode): String =
+        if (AutomationStore.mode(this) == mode) "  ✓" else ""
+
+    private fun savePanelSettings(intervalInput: EditText, jitterInput: EditText) {
+        val interval = intervalInput.text.toString().toLongOrNull()
+        val jitter = jitterInput.text.toString().toLongOrNull()
+        if (interval == null || interval < 60L || jitter == null || jitter < 0L) {
+            Toast.makeText(this, "间隔至少 60 毫秒，随机延迟不能为负数", Toast.LENGTH_LONG).show()
+            return
+        }
+        AutomationStore.saveClickSettings(this, interval, jitter)
+        Toast.makeText(this, "速度设置已保存", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun startAutomation() {
+        if (running) return
+        activeMode = AutomationStore.mode(this)
+        intervalMs = AutomationStore.intervalMs(this)
+        randomDelayMs = AutomationStore.randomDelayMs(this)
+        repeatLimit = AutomationStore.repeatCount(this)
+        completedLoops = 0
+        currentStep = 0
+        imageCheckInFlight = false
+
+        when (activeMode) {
+            AutomationMode.SINGLE -> {
+                val point = AutomationStore.singlePoint(this)
+                if (point.first < 0f || point.second < 0f) {
+                    Toast.makeText(this, "请先在悬浮设置中选取单点位置", Toast.LENGTH_LONG).show()
+                    return
+                }
+                steps = listOf(
+                    ClickStep(StepAction.CLICK, point.first, point.second, point.first, point.second, 60L)
+                )
+            }
+            AutomationMode.SEQUENCE -> {
+                steps = AutomationStore.loadSteps(this)
+                if (steps.isEmpty()) {
+                    Toast.makeText(this, "请先录制至少一个固定点位", Toast.LENGTH_LONG).show()
+                    return
+                }
+            }
+            AutomationMode.IMAGE -> {
+                if (Build.VERSION.SDK_INT < 30) {
+                    Toast.makeText(this, "图片识别需要 Android 11 或更高版本", Toast.LENGTH_LONG).show()
+                    return
+                }
+                templateBitmap?.recycle()
+                templateBitmap = AutomationStore.loadTemplate(this)
+                if (templateBitmap == null) {
+                    Toast.makeText(this, "请先截屏并框选一个识别目标", Toast.LENGTH_LONG).show()
+                    return
+                }
+            }
+        }
+
+        running = true
+        updateFloatingControl()
+        if (activeMode == AutomationMode.IMAGE) {
+            scheduleImageCheck(0L)
+        } else {
+            executeCurrentStep()
+        }
+    }
+
+    fun stopAutomation() {
+        if (!running) {
+            updateFloatingControl()
+            return
+        }
+        running = false
+        imageCheckInFlight = false
+        handler.removeCallbacksAndMessages(null)
+        updateFloatingControl()
+    }
+
+    private fun executeCurrentStep() {
+        if (!running || steps.isEmpty()) return
+        val step = steps[currentStep]
+        val path = Path().apply {
+            moveTo(step.x1, step.y1)
+            if (step.action == StepAction.SWIPE) lineTo(step.x2, step.y2)
+            else lineTo(step.x1, step.y1)
+        }
+        val duration = if (step.action == StepAction.CLICK) {
+            step.durationMs.coerceIn(40L, 500L)
+        } else {
+            step.durationMs.coerceIn(80L, 10_000L)
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, duration))
+            .build()
+
+        val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                if (!running) return
+                currentStep += 1
+                if (currentStep >= steps.size) {
+                    currentStep = 0
+                    completedLoops += 1
+                    if (repeatLimit > 0 && completedLoops >= repeatLimit) {
+                        running = false
+                        updateFloatingControl()
+                        Toast.makeText(this@AutoClickService, "动作序列已完成", Toast.LENGTH_SHORT).show()
+                        return
+                    }
+                }
+                handler.postDelayed({ executeCurrentStep() }, nextDelay())
+            }
+
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                stopAutomation()
+                Toast.makeText(this@AutoClickService, "手势被系统取消，任务已停止", Toast.LENGTH_SHORT).show()
+            }
+        }, null)
+
+        if (!accepted) {
+            stopAutomation()
+            Toast.makeText(this, "系统未接受手势，请检查无障碍服务", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun scheduleImageCheck(delay: Long) {
+        if (!running || imageCheckInFlight) return
+        handler.postDelayed({
+            if (!running || imageCheckInFlight) return@postDelayed
+            imageCheckInFlight = true
+            floatingRoot?.visibility = View.GONE
+            captureScreenshot { frame ->
+                floatingRoot?.visibility = View.VISIBLE
+                if (!running) {
+                    frame?.recycle()
+                    imageCheckInFlight = false
+                    return@captureScreenshot
+                }
+                if (frame == null) {
+                    imageCheckInFlight = false
+                    stopAutomation()
+                    Toast.makeText(this, "截屏失败，图片识别已停止", Toast.LENGTH_LONG).show()
+                    return@captureScreenshot
+                }
+                val template = templateBitmap
+                if (template == null) {
+                    frame.recycle()
+                    imageCheckInFlight = false
+                    stopAutomation()
+                    return@captureScreenshot
+                }
+                matcherExecutor.execute {
+                    val match = runCatching { ImageMatcher.findMatch(frame, template) }.getOrNull()
+                    frame.recycle()
+                    handler.post {
+                        imageCheckInFlight = false
+                        if (!running) return@post
+                        if (match == null) {
+                            scheduleImageCheck(nextDelay())
+                        } else {
+                            dispatchTap(match.x, match.y) {
+                                if (running) scheduleImageCheck(nextDelay())
+                            }
+                        }
+                    }
+                }
+            }
+        }, delay)
+    }
+
+    private fun dispatchTap(x: Float, y: Float, onDone: () -> Unit) {
+        val path = Path().apply {
+            moveTo(x, y)
+            lineTo(x, y)
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, 60L))
+            .build()
+        val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                onDone()
+            }
+
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                stopAutomation()
+            }
+        }, null)
+        if (!accepted) stopAutomation()
+    }
+
+    private fun nextDelay(): Long =
+        intervalMs + if (randomDelayMs > 0L) Random.nextLong(randomDelayMs + 1L) else 0L
+
+    private fun captureAndSelectTemplate() {
+        if (Build.VERSION.SDK_INT < 30) {
+            Toast.makeText(this, "图片识别需要 Android 11 或更高版本", Toast.LENGTH_LONG).show()
+            return
+        }
+        removeSettingsPanel()
+        floatingRoot?.visibility = View.GONE
+        captureScreenshot { bitmap ->
+            floatingRoot?.visibility = View.VISIBLE
+            if (bitmap == null) {
+                Toast.makeText(this, "截屏失败，请确认无障碍服务已开启", Toast.LENGTH_LONG).show()
+            } else {
+                showCropOverlay(bitmap)
+            }
+        }
+    }
+
+    private fun captureScreenshot(onCaptured: (Bitmap?) -> Unit) {
+        if (Build.VERSION.SDK_INT < 30) {
+            onCaptured(null)
+            return
+        }
+        try {
+            takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback() {
+                override fun onSuccess(result: ScreenshotResult) {
+                    var copy: Bitmap? = null
+                    try {
+                        val hardwareBitmap = Bitmap.wrapHardwareBuffer(
+                            result.hardwareBuffer,
+                            result.colorSpace
+                        )
+                        copy = hardwareBitmap?.copy(Bitmap.Config.ARGB_8888, false)
+                        hardwareBitmap?.recycle()
+                        result.hardwareBuffer.close()
+                    } catch (_: Exception) {
+                        copy = null
+                    }
+                    onCaptured(copy)
+                }
+
+                override fun onFailure(errorCode: Int) {
+                    onCaptured(null)
+                }
+            })
+        } catch (_: Exception) {
+            onCaptured(null)
+        }
+    }
+
+    private fun showCropOverlay(bitmap: Bitmap) {
+        removeCaptureOverlay()
+        val root = FrameLayout(this)
+        val cropView = CropSelectionView(this, bitmap) { left, top, width, height ->
+            val selected = runCatching { Bitmap.createBitmap(bitmap, left, top, width, height) }.getOrNull()
+            removeCaptureOverlay()
+            if (selected != null && selected.width >= 8 && selected.height >= 8) {
+                val saved = AutomationStore.saveTemplate(this, selected)
+                selected.recycle()
+                Toast.makeText(
+                    this,
+                    if (saved) "识别目标已保存，可开始图片识别" else "模板保存失败",
+                    Toast.LENGTH_LONG
+                ).show()
+            } else {
+                selected?.recycle()
+                Toast.makeText(this, "选取区域太小，请重新框选", Toast.LENGTH_SHORT).show()
+            }
+            bitmap.recycle()
+        }
+        root.addView(cropView, FrameLayout.LayoutParams(-1, -1))
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            background = rounded(Color.rgb(29, 39, 60), 8)
+        }
+        header.addView(panelText("拖动框选目标，松开保存", 12f, true), LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(panelButton("取消") {
+            removeCaptureOverlay()
+            bitmap.recycle()
+        })
+        root.addView(header, FrameLayout.LayoutParams(-1, dp(48), Gravity.TOP))
+        captureOverlay = root
+        runCatching { windowManager?.addView(root, fullScreenOverlayParams()) }
+            .onFailure {
+                captureOverlay = null
+                bitmap.recycle()
+                Toast.makeText(this, "无法显示截图选区", Toast.LENGTH_SHORT).show()
+            }
+    }
+
+    private fun beginPointSelection() {
+        removeSettingsPanel()
+        showTouchCaptureOverlay(
+            title = "点一下屏幕，记录单点位置",
+            onTap = { x, y ->
+                AutomationStore.saveSinglePoint(this, x, y)
+                removeCaptureOverlay()
+                Toast.makeText(this, "单点已设置：" + x.toInt() + ", " + y.toInt(), Toast.LENGTH_SHORT).show()
+            },
+            onCancel = { removeCaptureOverlay() }
+        )
+    }
+
+    private fun beginRecording() {
+        removeSettingsPanel()
+        recordingPoints.clear()
+        val root = FrameLayout(this)
+        val touchLayer = View(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            setOnTouchListener { _, event ->
+                if (event.action == MotionEvent.ACTION_UP) {
+                    val x = event.rawX
+                    val y = event.rawY
+                    recordingPoints.add(ClickStep(StepAction.CLICK, x, y, x, y, 60L))
+                    recordingStatus?.text = "已记录 " + recordingPoints.size + " 个点位"
+                }
+                true
+            }
+        }
+        root.addView(touchLayer, FrameLayout.LayoutParams(-1, -1))
+        val toolbar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = rounded(Color.rgb(29, 39, 60), 10)
+        }
+        recordingStatus = panelText("依次点按要记录的位置；底层页面不会同时接收点按", 12f, true)
+        toolbar.addView(recordingStatus)
+        val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        controls.addView(panelButton("撤销") {
+            if (recordingPoints.isNotEmpty()) recordingPoints.removeAt(recordingPoints.lastIndex)
+            recordingStatus?.text = "已记录 " + recordingPoints.size + " 个点位"
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        controls.addView(panelButton("清空") {
+            recordingPoints.clear()
+            recordingStatus?.text = "已记录 0 个点位"
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        controls.addView(panelButton("完成") {
+            AutomationStore.saveSteps(this, recordingPoints)
+            AutomationStore.saveMode(this, AutomationMode.SEQUENCE)
+            val count = recordingPoints.size
+            removeCaptureOverlay()
+            Toast.makeText(this, "已保存 " + count + " 个点位", Toast.LENGTH_SHORT).show()
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        controls.addView(panelButton("取消") {
+            recordingPoints.clear()
+            removeCaptureOverlay()
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        toolbar.addView(controls)
+        root.addView(toolbar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        captureOverlay = root
+        runCatching { windowManager?.addView(root, fullScreenOverlayParams()) }
+            .onFailure {
+                captureOverlay = null
+                Toast.makeText(this, "无法启动点位录制", Toast.LENGTH_SHORT).show()
+            }
+    }
+
+    private fun showTouchCaptureOverlay(
+        title: String,
+        onTap: (Float, Float) -> Unit,
+        onCancel: () -> Unit
+    ) {
+        removeCaptureOverlay()
+        val root = FrameLayout(this)
+        val touchLayer = View(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            setOnTouchListener { _, event ->
+                if (event.action == MotionEvent.ACTION_UP) onTap(event.rawX, event.rawY)
+                true
+            }
+        }
+        root.addView(touchLayer, FrameLayout.LayoutParams(-1, -1))
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = rounded(Color.rgb(29, 39, 60), 10)
+        }
+        header.addView(panelText(title, 12f, true), LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(panelButton("取消") { onCancel() })
+        root.addView(header, FrameLayout.LayoutParams(-1, dp(52), Gravity.TOP))
+        captureOverlay = root
+        runCatching { windowManager?.addView(root, fullScreenOverlayParams()) }
+            .onFailure {
+                captureOverlay = null
+                Toast.makeText(this, "无法显示点位选择层", Toast.LENGTH_SHORT).show()
+            }
     }
 
     private fun toggleAutomation() {
         if (running) {
             stopAutomation()
-            Toast.makeText(this, "已暂停", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "已停止", Toast.LENGTH_SHORT).show()
         } else {
             startAutomation()
         }
     }
 
     private fun updateFloatingControl() {
-        floatingView?.text = if (running) "■  停止连点" else "▶  Pop 连点器"
+        floatingButton?.text = if (running) "■" else "▶"
+    }
+
+    private fun removeSettingsPanel() {
+        val panel = settingsPanel ?: return
+        runCatching { windowManager?.removeView(panel) }
+        settingsPanel = null
+    }
+
+    private fun removeCaptureOverlay() {
+        val overlay = captureOverlay ?: return
+        runCatching { windowManager?.removeView(overlay) }
+        captureOverlay = null
+        recordingStatus = null
     }
 
     private fun removeFloatingControl() {
-        val view = floatingView ?: return
-        runCatching { windowManager?.removeView(view) }
-        floatingView = null
+        val root = floatingRoot ?: return
+        runCatching { windowManager?.removeView(root) }
+        floatingRoot = null
+        floatingButton = null
+    }
+
+    private fun panelText(value: String, size: Float, bold: Boolean) = TextView(this).apply {
+        text = value
+        textSize = size
+        setTextColor(Color.rgb(43, 53, 74))
+        if (bold) typeface = android.graphics.Typeface.DEFAULT_BOLD
+        setPadding(dp(3), dp(5), dp(3), dp(5))
+    }
+
+    private fun panelButton(value: String, action: () -> Unit) = Button(this).apply {
+        text = value
+        isAllCaps = false
+        textSize = 12f
+        minHeight = dp(38)
+        setPadding(dp(5), dp(2), dp(5), dp(2))
+        setOnClickListener { action() }
+    }
+
+    private fun panelInput(value: String) = EditText(this).apply {
+        setText(value)
+        inputType = InputType.TYPE_CLASS_NUMBER
+        textSize = 14f
+        setSingleLine(true)
+        setPadding(dp(10), dp(5), dp(10), dp(5))
+        background = rounded(Color.WHITE, 8)
+    }
+
+    private fun rounded(color: Int, radiusDp: Int) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = dp(radiusDp).toFloat()
+        setStroke(dp(1), Color.rgb(220, 225, 234))
+    }
+
+    private fun overlayType(): Int {
+        return if (Build.VERSION.SDK_INT >= 26) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+    }
+
+    private fun fullScreenOverlayParams() = WindowManager.LayoutParams(
+        WindowManager.LayoutParams.MATCH_PARENT,
+        WindowManager.LayoutParams.MATCH_PARENT,
+        overlayType(),
+        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+        PixelFormat.TRANSLUCENT
+    ).apply {
+        gravity = Gravity.TOP or Gravity.START
     }
 
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density).toInt()
+
+    private class CropSelectionView(
+        context: Context,
+        private val bitmap: Bitmap,
+        private val onSelected: (Int, Int, Int, Int) -> Unit
+    ) : View(context) {
+        private val imagePaint = Paint(Paint.FILTER_BITMAP_FLAG)
+        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(30, 220, 130)
+            style = Paint.Style.STROKE
+            strokeWidth = 4f
+        }
+        private var startX = 0f
+        private var startY = 0f
+        private var endX = 0f
+        private var endY = 0f
+        private var selecting = false
+
+        override fun onDraw(canvas: android.graphics.Canvas) {
+            super.onDraw(canvas)
+            canvas.drawBitmap(bitmap, null, Rect(0, 0, width, height), imagePaint)
+            if (selecting) {
+                canvas.drawRect(
+                    RectF(
+                        minOf(startX, endX),
+                        minOf(startY, endY),
+                        maxOf(startX, endX),
+                        maxOf(startY, endY)
+                    ),
+                    borderPaint
+                )
+            }
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    startX = event.x.coerceIn(0f, width.toFloat())
+                    startY = event.y.coerceIn(0f, height.toFloat())
+                    endX = startX
+                    endY = startY
+                    selecting = true
+                    invalidate()
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    endX = event.x.coerceIn(0f, width.toFloat())
+                    endY = event.y.coerceIn(0f, height.toFloat())
+                    invalidate()
+                    return true
+                }
+                MotionEvent.ACTION_UP -> {
+                    endX = event.x.coerceIn(0f, width.toFloat())
+                    endY = event.y.coerceIn(0f, height.toFloat())
+                    val leftPx = minOf(startX, endX) / width.toFloat() * bitmap.width
+                    val topPx = minOf(startY, endY) / height.toFloat() * bitmap.height
+                    val rightPx = maxOf(startX, endX) / width.toFloat() * bitmap.width
+                    val bottomPx = maxOf(startY, endY) / height.toFloat() * bitmap.height
+                    val left = leftPx.toInt().coerceIn(0, bitmap.width - 1)
+                    val top = topPx.toInt().coerceIn(0, bitmap.height - 1)
+                    val right = rightPx.toInt().coerceIn(left + 1, bitmap.width)
+                    val bottom = bottomPx.toInt().coerceIn(top + 1, bitmap.height)
+                    selecting = false
+                    onSelected(left, top, right - left, bottom - top)
+                    return true
+                }
+            }
+            return true
+        }
+    }
 }

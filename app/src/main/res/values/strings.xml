@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Pop 连点器</string>
-    <string name="accessibility_service_label">Pop 连点器手势服务</string>
-    <string name="accessibility_description">仅在用户主动启动后，按用户设置的坐标执行点击和滑动手势。不会读取屏幕内容或联网。</string>
+    <string name="accessibility_service_label">Pop 连点器手势与截图服务</string>
+    <string name="accessibility_description">按用户主动设置执行点击、滑动；用户主动截屏并框选目标后，可在本机进行图片区域匹配。不会读取辅助功能节点文字，不上传截图或联网。</string>
 </resources>
