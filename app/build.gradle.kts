@@ -5,11 +5,28 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-// 读取签名配置（本地 key.properties 或 CI 环境变量）
-val keystoreProperties = Properties().apply {
-    val file = rootProject.file("key.properties")
-    if (file.exists()) load(file.inputStream())
+val signingProperties = Properties().apply {
+    val propertiesFile = rootProject.file("key.properties")
+    if (propertiesFile.exists()) {
+        propertiesFile.inputStream().use { load(it) }
+    }
 }
+
+val envKeystorePath = System.getenv("KEYSTORE_PATH")
+val envStorePassword = System.getenv("KEYSTORE_PASSWORD")
+val envKeyAlias = System.getenv("KEY_ALIAS")
+val envKeyPassword = System.getenv("KEY_PASSWORD")
+
+val localStorePath = signingProperties.getProperty("storeFile")
+val localStorePassword = signingProperties.getProperty("storePassword")
+val localKeyAlias = signingProperties.getProperty("keyAlias")
+val localKeyPassword = signingProperties.getProperty("keyPassword")
+
+val releaseSigningReady =
+    (!envKeystorePath.isNullOrBlank() && !envStorePassword.isNullOrBlank() &&
+        !envKeyAlias.isNullOrBlank() && !envKeyPassword.isNullOrBlank()) ||
+    (!localStorePath.isNullOrBlank() && !localStorePassword.isNullOrBlank() &&
+        !localKeyAlias.isNullOrBlank() && !localKeyPassword.isNullOrBlank())
 
 android {
     namespace = "com.example.autoclicker"
@@ -17,30 +34,31 @@ android {
 
     defaultConfig {
         applicationId = "com.example.autoclicker"
-        minSdk = 24          // Android 7.0，dispatchGesture 最低要求
+        minSdk = 24
         targetSdk = 34
         versionCode = 1
         versionName = "1.0.0"
 
-        // 64 位支持：同时打包 arm64-v8a 和 armeabi-v7a
+        // Kotlin/Java only. Future native dependencies are restricted to 64-bit ARM.
         ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            abiFilters += listOf("arm64-v8a")
         }
     }
 
-    // 签名配置（本地使用 key.properties，CI 使用环境变量）
     signingConfigs {
         create("release") {
-            if (System.getenv("CI") == "true") {
-                storeFile = file(System.getenv("KEYSTORE_PATH") ?: "")
-                storePassword = System.getenv("KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("KEY_ALIAS")
-                keyPassword = System.getenv("KEY_PASSWORD")
-            } else if (keystoreProperties.isNotEmpty()) {
-                storeFile = file(keystoreProperties.getProperty("storeFile"))
-                storePassword = keystoreProperties.getProperty("storePassword")
-                keyAlias = keystoreProperties.getProperty("keyAlias")
-                keyPassword = keystoreProperties.getProperty("keyPassword")
+            if (releaseSigningReady) {
+                if (!envKeystorePath.isNullOrBlank()) {
+                    storeFile = file(envKeystorePath)
+                    storePassword = envStorePassword
+                    keyAlias = envKeyAlias
+                    keyPassword = envKeyPassword
+                } else {
+                    storeFile = rootProject.file(localStorePath!!)
+                    storePassword = localStorePassword
+                    keyAlias = localKeyAlias
+                    keyPassword = localKeyPassword
+                }
             }
         }
     }
@@ -52,7 +70,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("release")
+            if (releaseSigningReady) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
         debug {
             isMinifyEnabled = false
@@ -72,5 +92,4 @@ dependencies {
     implementation("androidx.core:core-ktx:1.12.0")
     implementation("androidx.appcompat:appcompat:1.6.1")
     implementation("com.google.android.material:material:1.11.0")
-    implementation("androidx.constraintlayout:constraintlayout:2.1.4")
 }

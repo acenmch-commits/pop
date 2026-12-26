@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Pop 连点器</string>
+    <string name="accessibility_service_label">Pop 连点器手势服务</string>
+    <string name="accessibility_description">仅在用户主动启动后，按用户设置的坐标执行点击和滑动手势。不会读取屏幕内容或联网。</string>
+</resources>
