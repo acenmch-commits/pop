@@ -241,7 +241,7 @@ class MainActivity : AppCompatActivity() {
         setText(value)
         this.inputType = inputType
         textSize = 15f
-        singleLine = true
+        setSingleLine(true)
         setPadding(dp(12), dp(8), dp(12), dp(8))
         background = rounded(Color.rgb(245, 247, 251), 10)
     }

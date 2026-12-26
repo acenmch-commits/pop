@@ -13,6 +13,7 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
 import android.widget.TextView
 import android.widget.Toast
 
@@ -42,6 +43,10 @@ class AutoClickService : AccessibilityService() {
         instance = this
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         refreshFloatingControl()
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        // Events are intentionally ignored. This service only dispatches user-configured gestures.
     }
 
     override fun onInterrupt() {
