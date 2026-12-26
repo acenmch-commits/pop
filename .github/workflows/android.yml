@@ -36,53 +36,71 @@ jobs:
         with:
           gradle-version: '8.2.1'
 
-      - name: Prepare release signing key (optional until repository secrets are configured)
+      # Pull requests validate compilation without accessing release secrets.
+      - name: Prepare permanent release signing key
+        if: github.event_name != 'pull_request'
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
-            KEYSTORE_FILE="$RUNNER_TEMP/pop-release.jks"
-            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_FILE"
-
-            if [ ! -s "$KEYSTORE_FILE" ]; then
-              echo "::error::The decoded keystore file is empty. Re-create KEYSTORE_BASE64 from the binary pop-release.jks file."
-              exit 1
-            fi
-
-            if ! keytool -list -keystore "$KEYSTORE_FILE" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null 2>&1; then
-              echo "::error::KEYSTORE_BASE64 does not decode to a readable JKS keystore, or KEYSTORE_PASSWORD/KEY_ALIAS is incorrect. Replace the secret with the exact Base64 contents of pop-release.jks."
-              exit 1
-            fi
-
-            if ! keytool -certreq -alias "$KEY_ALIAS" -keypass "$KEY_PASSWORD" -keystore "$KEYSTORE_FILE" -storepass "$KEYSTORE_PASSWORD" -file "$RUNNER_TEMP/pop-signing-check.csr" >/dev/null 2>&1; then
-              echo "::error::The keystore was read, but KEY_PASSWORD could not unlock the selected private key. Check KEY_PASSWORD."
-              exit 1
-            fi
-
-            echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
-            echo "Release signing keystore and private key validated."
-          else
-            echo "Release signing secrets are not configured; release APK will be unsigned."
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::Release signing secrets are required. Configure KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS and KEY_PASSWORD."
+            exit 1
           fi
 
-      - name: Build APKs
+          KEYSTORE_FILE="$RUNNER_TEMP/pop-release.jks"
+          if ! printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_FILE"; then
+            echo "::error::KEYSTORE_BASE64 is not valid Base64."
+            exit 1
+          fi
+
+          if [ ! -s "$KEYSTORE_FILE" ]; then
+            echo "::error::The decoded keystore is empty. Re-create KEYSTORE_BASE64 from the original pop-release.jks file."
+            exit 1
+          fi
+
+          if ! keytool -list -keystore "$KEYSTORE_FILE" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null 2>&1; then
+            echo "::error::The keystore, KEYSTORE_PASSWORD or KEY_ALIAS is invalid. Use the original permanent signing key."
+            exit 1
+          fi
+
+          if ! keytool -certreq -alias "$KEY_ALIAS" -keypass "$KEY_PASSWORD" -keystore "$KEYSTORE_FILE" -storepass "$KEYSTORE_PASSWORD" -file "$RUNNER_TEMP/pop-signing-check.csr" >/dev/null 2>&1; then
+            echo "::error::The keystore is readable, but KEY_PASSWORD cannot unlock the private key."
+            exit 1
+          fi
+
+          echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+          echo "Permanent release signing key validated."
+
+      - name: Build signed release APK
+        if: github.event_name != 'pull_request'
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          gradle --no-daemon :app:assembleDebug :app:assembleRelease
+        run: gradle --no-daemon :app:assembleRelease
 
-      - name: Rename APKs
+      - name: Validate pull request build
+        if: github.event_name == 'pull_request'
+        run: gradle --no-daemon :app:assembleDebug
+
+      - name: Stage signed release APK
+        if: github.event_name != 'pull_request'
         run: |
           mkdir -p dist
-          find app/build/outputs/apk -type f -name '*.apk' -exec cp {} dist/ \;
+          cp app/build/outputs/apk/release/app-release.apk dist/Pop-Autoclicker.apk
           ls -lh dist
 
-      - name: Upload APK artifacts
+      - name: Stage pull request debug APK
+        if: github.event_name == 'pull_request'
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk dist/Pop-Autoclicker-pr-debug.apk
+          ls -lh dist
+
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: pop-android-apk-${{ github.run_number }}
