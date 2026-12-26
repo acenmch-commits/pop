@@ -55,6 +55,7 @@ class AutoClickService : AccessibilityService() {
     private var currentStep: Int = 0
     private var activeMode = AutomationMode.SINGLE
     private var imageCheckInFlight = false
+    private var imageCheckGeneration = -1
     private var activeImageTargets = mutableListOf<Pair<ImageTarget, Bitmap>>()
     private var imageNoMatchSwipe = false
     private var consecutiveGestureCancellations = 0
@@ -531,6 +532,7 @@ class AutoClickService : AccessibilityService() {
         completedLoops = 0
         currentStep = 0
         imageCheckInFlight = false
+        imageCheckGeneration = generation
         consecutiveGestureCancellations = 0
         consecutiveCaptureFailures = 0
 
@@ -591,6 +593,7 @@ class AutoClickService : AccessibilityService() {
         running = false
         runGeneration += 1
         imageCheckInFlight = false
+        imageCheckGeneration = -1
         handler.removeCallbacksAndMessages(null)
         restoreFloatingUiAfterCapture()
         updateFloatingControl()
@@ -663,19 +666,20 @@ class AutoClickService : AccessibilityService() {
     }
 
     private fun scheduleImageCheck(delay: Long, generation: Int = runGeneration) {
-        if (!isRunActive(generation) || imageCheckInFlight) return
+        if (!isRunActive(generation) || (imageCheckInFlight && imageCheckGeneration == generation)) return
         handler.postDelayed({
-            if (!isRunActive(generation) || imageCheckInFlight) return@postDelayed
+            if (!isRunActive(generation) || (imageCheckInFlight && imageCheckGeneration == generation)) return@postDelayed
             imageCheckInFlight = true
+            imageCheckGeneration = generation
             val targetsSnapshot = activeImageTargets.toList()
-            captureScreenshotWithoutFloatingUi(restoreAfterCapture = true) { frame ->
+            captureScreenshotWithoutFloatingUi(restoreAfterCapture = true, generation = generation) { frame ->
                 if (!isRunActive(generation)) {
                     frame?.recycle()
-                    imageCheckInFlight = false
+                    if (imageCheckGeneration == generation) imageCheckInFlight = false
                     return@captureScreenshotWithoutFloatingUi
                 }
                 if (frame == null) {
-                    imageCheckInFlight = false
+                    if (imageCheckGeneration == generation) imageCheckInFlight = false
                     consecutiveCaptureFailures += 1
                     if (consecutiveCaptureFailures <= 8) {
                         val retryDelay = (350L * consecutiveCaptureFailures).coerceAtMost(2_500L)
@@ -689,7 +693,7 @@ class AutoClickService : AccessibilityService() {
                 consecutiveCaptureFailures = 0
                 if (targetsSnapshot.isEmpty()) {
                     frame.recycle()
-                    imageCheckInFlight = false
+                    if (imageCheckGeneration == generation) imageCheckInFlight = false
                     stopAutomation()
                     Toast.makeText(this, "没有可用的识别目标", Toast.LENGTH_LONG).show()
                     return@captureScreenshotWithoutFloatingUi
@@ -705,8 +709,8 @@ class AutoClickService : AccessibilityService() {
                     }
                     frame.recycle()
                     handler.post {
-                        imageCheckInFlight = false
                         if (!isRunActive(generation)) return@post
+                        if (imageCheckGeneration == generation) imageCheckInFlight = false
                         val match = bestMatch
                         if (match != null) {
                             dispatchImageTap(match, generation)
@@ -828,12 +832,15 @@ class AutoClickService : AccessibilityService() {
 
     private fun captureScreenshotWithoutFloatingUi(
         restoreAfterCapture: Boolean,
+        generation: Int? = null,
         onCaptured: (Bitmap?) -> Unit
     ) {
         hideFloatingUiForCapture()
         handler.postDelayed({
             captureScreenshot { bitmap ->
-                if (restoreAfterCapture) restoreFloatingUiAfterCapture()
+                if (restoreAfterCapture && (generation == null || isRunActive(generation))) {
+                    restoreFloatingUiAfterCapture()
+                }
                 onCaptured(bitmap)
             }
         }, 320L)
