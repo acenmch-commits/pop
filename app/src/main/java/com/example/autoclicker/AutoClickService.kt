@@ -59,6 +59,7 @@ class AutoClickService : AccessibilityService() {
     private var windowManager: WindowManager? = null
     private var floatingRoot: LinearLayout? = null
     private var floatingButton: TextView? = null
+    private var floatingControlTop = 0
     private var settingsPanel: View? = null
     private var settingsPanelContent: LinearLayout? = null
     private var floatingUiHiddenForCapture = false
@@ -144,6 +145,7 @@ class AutoClickService : AccessibilityService() {
             x = dp(18)
             y = dp(180)
         }
+        floatingControlTop = params.y
 
         var downX = 0f
         var downY = 0f
@@ -167,6 +169,7 @@ class AutoClickService : AccessibilityService() {
                     if (moved) {
                         params.x = startX + dx
                         params.y = startY + dy
+                        floatingControlTop = params.y
                         runCatching { windowManager?.updateViewLayout(root, params) }
                     }
                     true
@@ -212,9 +215,23 @@ class AutoClickService : AccessibilityService() {
         settingsPanelContent = content
         showModeSelectionPanel()
 
+        val bubbleHeight = floatingRoot?.height?.takeIf { it > 0 } ?: dp(58)
+        val bubbleBottom = floatingControlTop + bubbleHeight + dp(12)
+        val spaceBelow = resources.displayMetrics.heightPixels - bubbleBottom - dp(16)
+        val spaceAbove = floatingControlTop - dp(16)
+        val panelTop: Int
+        val panelHeight: Int
+        if (spaceBelow >= dp(280)) {
+            panelTop = bubbleBottom
+            panelHeight = spaceBelow
+        } else {
+            panelTop = dp(16)
+            panelHeight = spaceAbove.coerceAtLeast(dp(240))
+        }
+
         val params = WindowManager.LayoutParams(
             dp(320),
-            dp(560),
+            panelHeight,
             overlayType(),
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
@@ -222,7 +239,7 @@ class AutoClickService : AccessibilityService() {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = dp(12)
-            y = dp(100)
+            y = panelTop
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
         }
         runCatching { windowManager?.addView(outer, params) }
