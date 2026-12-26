@@ -39,7 +39,9 @@ data class ClickStep(
 data class ImageTarget(
     val id: String,
     val name: String,
-    val fileName: String
+    val fileName: String,
+    val clickOffsetX: Int = 0,
+    val clickOffsetY: Int = 0
 )
 
 object AutomationStore {
@@ -198,7 +200,15 @@ object AutomationStore {
                     val fileName = item.optString("fileName")
                     if (id.isNotBlank() && fileName.isNotBlank() &&
                         File(context.filesDir, fileName).let { it.exists() && it.length() > 0L }) {
-                        add(ImageTarget(id, name.ifBlank { "识别目标" }, fileName))
+                        add(
+                            ImageTarget(
+                                id,
+                                name.ifBlank { "识别目标" },
+                                fileName,
+                                item.optInt("clickOffsetX", 0),
+                                item.optInt("clickOffsetY", 0)
+                            )
+                        )
                     }
                 }
             }
@@ -225,6 +235,8 @@ object AutomationStore {
                 put("id", target.id)
                 put("name", target.name)
                 put("fileName", target.fileName)
+                put("clickOffsetX", target.clickOffsetX)
+                put("clickOffsetY", target.clickOffsetY)
             })
         }
         return prefs(context).edit().putString(KEY_IMAGE_TARGETS, array.toString()).commit()
@@ -235,6 +247,27 @@ object AutomationStore {
             BitmapFactory.decodeFile(File(context.filesDir, target.fileName).absolutePath)
         }.getOrNull()
 
+    fun saveImageTargetClickOffset(
+        context: Context,
+        targetId: String,
+        offsetX: Int,
+        offsetY: Int
+    ): Boolean {
+        val targets = loadImageTargets(context)
+        if (targets.none { it.id == targetId }) return false
+        val updated = targets.map { target ->
+            if (target.id == targetId) {
+                target.copy(
+                    clickOffsetX = offsetX.coerceIn(-10000, 10000),
+                    clickOffsetY = offsetY.coerceIn(-10000, 10000)
+                )
+            } else {
+                target
+            }
+        }
+        return saveImageTargets(context, updated)
+    }
+
     fun deleteImageTarget(context: Context, targetId: String): Boolean {
         val targets = loadImageTargets(context)
         val target = targets.firstOrNull { it.id == targetId } ?: return false
@@ -243,10 +276,10 @@ object AutomationStore {
         return saved
     }
 
-    fun imageNoMatchSwipeEnabled(context: Context): Boolean =
+    fun imageNoMatchUpSwipeEnabled(context: Context): Boolean =
         prefs(context).getBoolean(KEY_IMAGE_NO_MATCH_SWIPE, false)
 
-    fun saveImageNoMatchSwipeEnabled(context: Context, enabled: Boolean) {
+    fun saveImageNoMatchUpSwipeEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_IMAGE_NO_MATCH_SWIPE, enabled).commit()
     }
 }

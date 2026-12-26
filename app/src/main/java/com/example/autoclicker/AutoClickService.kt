@@ -57,7 +57,7 @@ class AutoClickService : AccessibilityService() {
     private var imageCheckInFlight = false
     private var imageCheckGeneration = -1
     private var activeImageTargets = mutableListOf<Pair<ImageTarget, Bitmap>>()
-    private var imageNoMatchSwipe = false
+    private var imageNoMatchUpSwipe = false
     private var consecutiveGestureCancellations = 0
     private var consecutiveCaptureFailures = 0
     private var runGeneration = 0
@@ -69,6 +69,7 @@ class AutoClickService : AccessibilityService() {
     private var floatingControlLeft = 0
     private var pointMarkerView: TextView? = null
     private var pointMarkerParams: WindowManager.LayoutParams? = null
+    private var singlePointCoordinatesLabel: TextView? = null
     private var pointMarkerVisibilityBeforeCapture = View.VISIBLE
     private var settingsPanel: View? = null
     private var settingsPanelContent: LinearLayout? = null
@@ -327,6 +328,7 @@ class AutoClickService : AccessibilityService() {
         AutomationStore.saveMode(this, mode)
         val content = settingsPanelContent ?: return
         content.removeAllViews()
+        singlePointCoordinatesLabel = null
         val title = when (mode) {
             AutomationMode.SINGLE -> "单点连续点击设置"
             AutomationMode.SEQUENCE -> "固定点位顺序点击设置"
@@ -339,10 +341,12 @@ class AutoClickService : AccessibilityService() {
         when (mode) {
             AutomationMode.SINGLE -> {
                 val point = ensureDefaultSinglePoint()
-                content.addView(panelText(
+                val coordinateLabel = panelText(
                     "默认位置为屏幕中心；当前坐标：" + point.first.toInt() + ", " + point.second.toInt(),
                     11f, false
-                ))
+                )
+                singlePointCoordinatesLabel = coordinateLabel
+                content.addView(coordinateLabel)
                 content.addView(panelButton("重新选取单点位置") { beginPointSelection() })
                 val markerText = if (AutomationStore.showPointMarker(this)) {
                     "位置提示：显示中（点击关闭）"
@@ -382,16 +386,60 @@ class AutoClickService : AccessibilityService() {
                             showModeSettingsPanel(AutomationMode.IMAGE)
                         })
                         content.addView(row)
+
+                        val offsetRow = LinearLayout(this).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                        }
+                        offsetRow.addView(panelText("点击偏移(px)", 10f, false))
+                        val offsetXInput = panelSignedInput(target.clickOffsetX.toString()).apply {
+                            hint = "X"
+                        }
+                        val offsetYInput = panelSignedInput(target.clickOffsetY.toString()).apply {
+                            hint = "Y"
+                        }
+                        offsetRow.addView(
+                            offsetXInput,
+                            LinearLayout.LayoutParams(0, dp(40), 1f).apply {
+                                marginStart = dp(4)
+                            }
+                        )
+                        offsetRow.addView(
+                            offsetYInput,
+                            LinearLayout.LayoutParams(0, dp(40), 1f).apply {
+                                marginStart = dp(4)
+                            }
+                        )
+                        offsetRow.addView(
+                            panelButton("保存") {
+                                val offsetX = offsetXInput.text.toString().trim().toIntOrNull()
+                                val offsetY = offsetYInput.text.toString().trim().toIntOrNull()
+                                if (offsetX == null || offsetY == null) {
+                                    Toast.makeText(this, "点击偏移必须填写整数", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    saveImageTargetOffset(target.id, offsetX, offsetY)
+                                    showModeSettingsPanel(AutomationMode.IMAGE)
+                                }
+                            },
+                            LinearLayout.LayoutParams(-2, -2).apply {
+                                marginStart = dp(4)
+                            }
+                        )
+                        content.addView(offsetRow)
+                        content.addView(panelText(
+                            "相对目标中心：X 正数向右、负数向左；Y 正数向下、负数向上。0,0 即点击目标中心，也可把点击点移到目标框外。",
+                            9f, false
+                        ))
                     }
-                    val swipeEnabled = AutomationStore.imageNoMatchSwipeEnabled(this)
+                    val swipeEnabled = AutomationStore.imageNoMatchUpSwipeEnabled(this)
                     content.addView(panelButton(
-                        if (swipeEnabled) "未找到任何目标时下滑：开启 ✓" else "未找到任何目标时下滑：关闭"
+                        if (swipeEnabled) "未找到任何目标时上滑：开启 ✓" else "未找到任何目标时上滑：关闭"
                     ) {
-                        AutomationStore.saveImageNoMatchSwipeEnabled(this, !swipeEnabled)
+                        AutomationStore.saveImageNoMatchUpSwipeEnabled(this, !swipeEnabled)
                         showModeSettingsPanel(AutomationMode.IMAGE)
                     })
                     content.addView(panelText(
-                        "开启后，每轮截图都找不到任何一个目标时，会在屏幕中间向下滑动一次，再重新识别。",
+                        "开启后，每轮截图都找不到任何一个目标时，会从屏幕中下部向上滑动一次，再重新识别。",
                         10f, false
                     ))
                 }
@@ -481,15 +529,22 @@ class AutoClickService : AccessibilityService() {
                 setPadding(dp(8), dp(4), dp(8), dp(4))
                 background = rounded(Color.rgb(38, 105, 190), 14)
                 elevation = dp(4).toFloat()
-                isClickable = false
+                isClickable = true
                 isFocusable = false
+                contentDescription = "拖动以调整单点点击位置"
+                setOnClickListener {
+                    Toast.makeText(
+                        this@AutoClickService,
+                        "拖动此位置标记即可调整单点点击位置",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
             }
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 overlayType(),
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
             ).apply {
@@ -499,6 +554,7 @@ class AutoClickService : AccessibilityService() {
             }
             pointMarkerView = view
             pointMarkerParams = params
+            configurePointMarkerDrag(view, params)
             runCatching { windowManager?.addView(view, params) }
                 .onFailure {
                     pointMarkerView = null
@@ -510,6 +566,74 @@ class AutoClickService : AccessibilityService() {
             params.y = (point.second - dp(46)).toInt().coerceAtLeast(0)
             runCatching { windowManager?.updateViewLayout(marker, params) }
             marker.visibility = View.VISIBLE
+        }
+    }
+
+    private fun configurePointMarkerDrag(
+        marker: TextView,
+        params: WindowManager.LayoutParams
+    ) {
+        var downRawX = 0f
+        var downRawY = 0f
+        var startX = 0
+        var startY = 0
+        var moved = false
+
+        marker.setOnTouchListener { view, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = event.rawX
+                    downRawY = event.rawY
+                    startX = params.x
+                    startY = params.y
+                    moved = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (event.rawX - downRawX).toInt()
+                    val dy = (event.rawY - downRawY).toInt()
+                    if (abs(dx) + abs(dy) > dp(3)) moved = true
+                    if (moved) {
+                        val (screenWidth, screenHeight) = realScreenSize()
+                        params.x = (startX + dx).coerceIn(0, (screenWidth - dp(84)).coerceAtLeast(0))
+                        params.y = (startY + dy).coerceIn(0, (screenHeight - dp(28)).coerceAtLeast(0))
+                        runCatching { windowManager?.updateViewLayout(marker, params) }
+                        val clickX = (params.x + dp(42)).toFloat()
+                            .coerceIn(0f, (screenWidth - 1).coerceAtLeast(0).toFloat())
+                        val clickY = (params.y + dp(46)).toFloat()
+                            .coerceIn(0f, (screenHeight - 1).coerceAtLeast(0).toFloat())
+                        saveSinglePointFromMarker(clickX, clickY)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!moved) view.performClick()
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> true
+                else -> true
+            }
+        }
+    }
+
+    private fun realScreenSize(): Pair<Int, Int> {
+        val metrics = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        windowManager?.defaultDisplay?.getRealMetrics(metrics)
+        val width = if (metrics.widthPixels > 0) metrics.widthPixels else resources.displayMetrics.widthPixels
+        val height = if (metrics.heightPixels > 0) metrics.heightPixels else resources.displayMetrics.heightPixels
+        return Pair(width, height)
+    }
+
+    private fun saveSinglePointFromMarker(x: Float, y: Float) {
+        AutomationStore.saveSinglePoint(this, x, y)
+        singlePointCoordinatesLabel?.text =
+            "默认位置为屏幕中心；当前坐标：" + x.toInt() + ", " + y.toInt()
+
+        // Keep an active single-point run in sync with the marker's latest position.
+        if (running && activeMode == AutomationMode.SINGLE) {
+            steps = listOf(ClickStep(StepAction.CLICK, x, y, x, y, 60L))
+            currentStep = 0
         }
     }
 
@@ -528,7 +652,7 @@ class AutoClickService : AccessibilityService() {
         intervalMs = AutomationStore.intervalMs(this)
         randomDelayMs = AutomationStore.randomDelayMs(this)
         repeatLimit = AutomationStore.repeatCount(this)
-        imageNoMatchSwipe = AutomationStore.imageNoMatchSwipeEnabled(this)
+        imageNoMatchUpSwipe = AutomationStore.imageNoMatchUpSwipeEnabled(this)
         completedLoops = 0
         currentStep = 0
         imageCheckInFlight = false
@@ -700,22 +824,26 @@ class AutoClickService : AccessibilityService() {
                 }
 
                 matcherExecutor.execute {
-                    var bestMatch: ImageMatch? = null
-                    targetsSnapshot.forEach { (_, template) ->
+                    var bestTargetMatch: Pair<ImageTarget, ImageMatch>? = null
+                    targetsSnapshot.forEach { (target, template) ->
                         val candidate = runCatching { ImageMatcher.findMatch(frame, template) }.getOrNull()
-                        if (candidate != null && (bestMatch == null || candidate.score > bestMatch!!.score)) {
-                            bestMatch = candidate
+                        val currentBest = bestTargetMatch
+                        if (candidate != null && (currentBest == null || candidate.score > currentBest.second.score)) {
+                            bestTargetMatch = target to candidate
                         }
                     }
+                    val selectedMatch = bestTargetMatch
                     frame.recycle()
                     handler.post {
                         if (!isRunActive(generation)) return@post
                         if (imageCheckGeneration == generation) imageCheckInFlight = false
-                        val match = bestMatch
-                        if (match != null) {
-                            dispatchImageTap(match, generation)
-                        } else if (imageNoMatchSwipe) {
-                            dispatchNoMatchSwipe(generation)
+                        if (selectedMatch != null) {
+                            val currentTarget = activeImageTargets
+                                .firstOrNull { it.first.id == selectedMatch.first.id }?.first
+                                ?: selectedMatch.first
+                            dispatchImageTap(currentTarget, selectedMatch.second, generation)
+                        } else if (imageNoMatchUpSwipe) {
+                            dispatchNoMatchUpSwipe(generation)
                         } else {
                             scheduleImageCheck(nextDelay(), generation)
                         }
@@ -725,11 +853,20 @@ class AutoClickService : AccessibilityService() {
         }, delay)
     }
 
-    private fun dispatchImageTap(match: ImageMatch, generation: Int) {
+    private fun dispatchImageTap(
+        target: ImageTarget,
+        match: ImageMatch,
+        generation: Int
+    ) {
         if (!isRunActive(generation)) return
+        val (screenWidth, screenHeight) = realScreenSize()
+        val clickX = (match.x + target.clickOffsetX)
+            .coerceIn(0f, (screenWidth - 1).coerceAtLeast(0).toFloat())
+        val clickY = (match.y + target.clickOffsetY)
+            .coerceIn(0f, (screenHeight - 1).coerceAtLeast(0).toFloat())
         val path = Path().apply {
-            moveTo(match.x, match.y)
-            lineTo(match.x, match.y)
+            moveTo(clickX, clickY)
+            lineTo(clickX, clickY)
         }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0L, 60L))
@@ -773,7 +910,7 @@ class AutoClickService : AccessibilityService() {
         }
     }
 
-    private fun dispatchNoMatchSwipe(generation: Int) {
+    private fun dispatchNoMatchUpSwipe(generation: Int) {
         if (!isRunActive(generation)) return
         val metrics = DisplayMetrics()
         @Suppress("DEPRECATION")
@@ -782,8 +919,8 @@ class AutoClickService : AccessibilityService() {
         val height = if (metrics.heightPixels > 0) metrics.heightPixels else resources.displayMetrics.heightPixels
         val x = width / 2f
         val path = Path().apply {
-            moveTo(x, height * 0.32f)
-            lineTo(x, height * 0.74f)
+            moveTo(x, height * 0.74f)
+            lineTo(x, height * 0.32f)
         }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0L, 420L))
@@ -946,6 +1083,24 @@ class AutoClickService : AccessibilityService() {
             }
     }
 
+    private fun saveImageTargetOffset(targetId: String, offsetX: Int, offsetY: Int) {
+        if (!AutomationStore.saveImageTargetClickOffset(this, targetId, offsetX, offsetY)) {
+            Toast.makeText(this, "点击位置保存失败，请重试", Toast.LENGTH_SHORT).show()
+            return
+        }
+        activeImageTargets = activeImageTargets.map { (target, bitmap) ->
+            if (target.id == targetId) {
+                target.copy(
+                    clickOffsetX = offsetX.coerceIn(-10000, 10000),
+                    clickOffsetY = offsetY.coerceIn(-10000, 10000)
+                ) to bitmap
+            } else {
+                target to bitmap
+            }
+        }.toMutableList()
+        Toast.makeText(this, "识别目标点击位置已保存", Toast.LENGTH_SHORT).show()
+    }
+
     private fun beginPointSelection() {
         removeSettingsPanel()
         showTouchCaptureOverlay(
@@ -1102,6 +1257,10 @@ class AutoClickService : AccessibilityService() {
         minHeight = dp(38)
         setPadding(dp(5), dp(2), dp(5), dp(2))
         setOnClickListener { action() }
+    }
+
+    private fun panelSignedInput(value: String) = panelInput(value).apply {
+        inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
     }
 
     private fun panelInput(value: String) = EditText(this).apply {
