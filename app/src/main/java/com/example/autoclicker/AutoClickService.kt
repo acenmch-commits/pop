@@ -986,15 +986,46 @@ class AutoClickService : AccessibilityService() {
                 }
                 activeImageTargets = loaded.toMutableList()
             }
+            AutomationMode.FLOW -> {
+                if (Build.VERSION.SDK_INT < 30) {
+                    Toast.makeText(this, "流程图片识别需要 Android 11 或更高版本", Toast.LENGTH_LONG).show()
+                    return
+                }
+                flowNodes = FlowStore.loadCurrent(this)
+                if (flowNodes.isEmpty()) {
+                    Toast.makeText(this, "请先添加并保存流程步骤", Toast.LENGTH_LONG).show()
+                    return
+                }
+                val targets = AutomationStore.loadImageTargets(this)
+                activeImageTargets = targets.mapNotNull { target ->
+                    AutomationStore.loadImageTarget(this, target)?.let { target to it }
+                }.toMutableList()
+                val missing = flowNodes.firstOrNull { node ->
+                    (node.action == FlowAction.IMAGE_IF || node.action == FlowAction.IMAGE_CLICK) &&
+                        activeImageTargets.none { it.first.id == node.targetId }
+                }
+                if (missing != null) {
+                    Toast.makeText(this, "流程引用的识别目标不存在，请重新编辑该步骤", Toast.LENGTH_LONG).show()
+                    return
+                }
+                flowIndex = 0
+                flowClickRemaining = 0
+                flowLoopStack.clear()
+            }
         }
 
         running = true
         updateFloatingControl()
-        if (activeMode == AutomationMode.IMAGE) {
-            removePointMarker()
-            scheduleImageCheck(0L, generation)
-        } else {
-            executeCurrentStep(generation)
+        when (activeMode) {
+            AutomationMode.IMAGE -> {
+                removePointMarker()
+                scheduleImageCheck(0L, generation)
+            }
+            AutomationMode.FLOW -> {
+                removePointMarker()
+                executeFlowNode(generation)
+            }
+            else -> executeCurrentStep(generation)
         }
     }
 
@@ -1008,6 +1039,8 @@ class AutoClickService : AccessibilityService() {
             return
         }
         running = false
+        flowLoopStack.clear()
+        flowClickRemaining = 0
         runGeneration += 1
         imageCheckInFlight = false
         imageCheckGeneration = -1
