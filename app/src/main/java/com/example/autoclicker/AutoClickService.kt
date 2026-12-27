@@ -327,6 +327,7 @@ class AutoClickService : AccessibilityService() {
 
     private fun showModeSettingsPanel(mode: AutomationMode) {
         AutomationStore.saveMode(this, mode)
+        updatePointMarker()
         val content = settingsPanelContent ?: return
         content.removeAllViews()
         singlePointCoordinatesLabel = null
@@ -338,41 +339,6 @@ class AutoClickService : AccessibilityService() {
         content.addView(panelText("Pop 控制面板", 18f, true))
         content.addView(panelText(title, 13f, true))
         content.addView(panelButton("← 返回选择模式") { showModeSelectionPanel() })
-
-        content.addView(panelText("已保存任务（仅保存模式、间隔、随机延迟和次数）", 10f, false))
-        val taskNameInput = panelInput("")
-        taskNameInput.hint = "输入任务名称"
-        content.addView(taskNameInput)
-        content.addView(panelButton("保存当前任务") {
-            val taskName = taskNameInput.text.toString().trim()
-            if (taskName.isBlank()) {
-                Toast.makeText(this, "请先输入任务名称", Toast.LENGTH_SHORT).show()
-            } else {
-                val saved = AutomationStore.saveTaskProfile(
-                    this,
-                    RunTaskProfile(
-                        taskName, mode,
-                        AutomationStore.intervalMs(this, mode),
-                        AutomationStore.randomDelayMs(this, mode),
-                        AutomationStore.repeatCount(this, mode)
-                    )
-                )
-                Toast.makeText(this, if (saved) "任务已保存" else "任务保存失败", Toast.LENGTH_SHORT).show()
-                showModeSettingsPanel(mode)
-            }
-        })
-        AutomationStore.taskProfiles(this).forEach { profile ->
-            content.addView(panelButton("切换任务：" + profile.name + "（" + modeLabel(profile.mode) + "）") {
-                if (running) {
-                    Toast.makeText(this, "请先停止当前任务再切换", Toast.LENGTH_SHORT).show()
-                } else if (AutomationStore.applyTaskProfile(this, profile)) {
-                    showModeSettingsPanel(profile.mode)
-                    Toast.makeText(this, "已切换到任务：" + profile.name, Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(this, "任务切换失败", Toast.LENGTH_SHORT).show()
-                }
-            })
-        }
 
         when (mode) {
             AutomationMode.SINGLE -> {
@@ -495,6 +461,36 @@ class AutoClickService : AccessibilityService() {
             "保存后立即应用到后续动作。随机延迟只改变等待时间，不代表或保证绕过平台检测。",
             10f, false
         ))
+        content.addView(panelText("已保存任务（仅保存模式、间隔、随机延迟和次数）", 10f, false))
+        val taskNameInput = panelInput("")
+        taskNameInput.hint = "输入任务名称"
+        content.addView(taskNameInput)
+        content.addView(panelButton("保存当前任务") {
+            val taskName = taskNameInput.text.toString().trim()
+            if (taskName.isBlank()) {
+                Toast.makeText(this, "请先输入任务名称", Toast.LENGTH_SHORT).show()
+            } else if (savePanelSettings(mode, intervalInput, jitterInput, countInput)) {
+                val saved = AutomationStore.saveTaskProfile(
+                    this,
+                    RunTaskProfile(taskName, mode, intervalMs, randomDelayMs, repeatLimit)
+                )
+                Toast.makeText(this, if (saved) "任务已保存" else "任务保存失败", Toast.LENGTH_SHORT).show()
+                showModeSettingsPanel(mode)
+            }
+        })
+        AutomationStore.taskProfiles(this).forEach { profile ->
+            content.addView(panelButton("切换任务：" + profile.name + "（" + modeLabel(profile.mode) + "）") {
+                if (running) {
+                    Toast.makeText(this, "请先停止当前任务再切换", Toast.LENGTH_SHORT).show()
+                } else if (AutomationStore.applyTaskProfile(this, profile)) {
+                    showModeSettingsPanel(profile.mode)
+                    Toast.makeText(this, "已切换到任务：" + profile.name, Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this, "任务切换失败", Toast.LENGTH_SHORT).show()
+                }
+            })
+        }
+
         content.addView(panelButton("保存设置") {
             savePanelSettings(mode, intervalInput, jitterInput, countInput)
         })
