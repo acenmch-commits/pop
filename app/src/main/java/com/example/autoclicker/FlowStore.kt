@@ -22,7 +22,9 @@ data class FlowNode(
     val trueStep: Int = 0,
     val falseStep: Int = 0,
     val repeatCount: Int = 2,
-    val loopId: String = ""
+    val loopId: String = "",
+    val targetIds: List<String> = if (targetId.isBlank()) emptyList() else listOf(targetId),
+    val noMatchUpSwipe: Boolean = false
 ) {
     fun toJson() = JSONObject().apply {
         put("id", id); put("action", action.name)
@@ -32,6 +34,7 @@ data class FlowNode(
         put("offsetX", offsetX); put("offsetY", offsetY)
         put("threshold", threshold.toDouble()); put("trueStep", trueStep)
         put("falseStep", falseStep); put("repeatCount", repeatCount); put("loopId", loopId)
+        put("targetIds", JSONArray(targetIds.distinct())); put("noMatchUpSwipe", noMatchUpSwipe)
     }
 
     fun label(index: Int, targetName: String = targetId): String {
@@ -40,10 +43,10 @@ data class FlowNode(
             FlowAction.CLICK -> "$prefix  点击  (" + x.toInt() + ", " + y.toInt() + ")"
             FlowAction.SWIPE -> "$prefix  滑动  (" + x.toInt() + ", " + y.toInt() + ") → (" + x2.toInt() + ", " + y2.toInt() + ")"
             FlowAction.WAIT -> "$prefix  等待  " + durationMs + "ms"
-            FlowAction.IMAGE_CLICK -> "$prefix  图片识别点击  " + targetName
+            FlowAction.IMAGE_CLICK -> "$prefix  图片识别点击  " + (targetIds.size.takeIf { it > 0 }?.let { "多图×$it" } ?: targetName)
             FlowAction.IMAGE_IF -> "$prefix  IF 图片识别  " + targetName + " (是→" + trueStep + " / 否→" + falseStep + ")"
             FlowAction.LOOP_START -> "$prefix  循环开始  " + repeatCount + " 次"
-            FlowAction.LOOP_END -> "$prefix  循环结束"
+            FlowAction.LOOP_END -> "$prefix  循环结束" + if (targetIds.isNotEmpty()) "（识别到任一图像时退出）" else ""
             FlowAction.END -> "$prefix  结束流程"
         }
     }
@@ -53,14 +56,6 @@ object FlowStore {
     private const val PREFS = "pop_flow_tasks"
     private const val CURRENT = "current_flow"
     private const val PROFILES = "flow_profiles"
-    private const val KEY_FLOW_IMAGE_NO_MATCH_SWIPE = "flow_image_no_match_up_swipe"
-
-    fun imageNoMatchUpSwipeEnabled(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_FLOW_IMAGE_NO_MATCH_SWIPE, false)
-
-    fun saveImageNoMatchUpSwipeEnabled(context: Context, enabled: Boolean): Boolean =
-        prefs(context).edit().putBoolean(KEY_FLOW_IMAGE_NO_MATCH_SWIPE, enabled).commit()
-
     fun loadCurrent(context: Context): List<FlowNode> =
         parse(prefs(context).getString(CURRENT, "[]") ?: "[]")
 
@@ -142,7 +137,12 @@ object FlowStore {
                     trueStep = item.optInt("trueStep", 0).coerceAtLeast(0),
                     falseStep = item.optInt("falseStep", 0).coerceAtLeast(0),
                     repeatCount = item.optInt("repeatCount", 2).coerceIn(1, 10_000),
-                    loopId = item.optString("loopId")
+                    loopId = item.optString("loopId"),
+                    targetIds = item.optJSONArray("targetIds")?.let { ids ->
+                        buildList { for (j in 0 until ids.length()) ids.optString(j).takeIf { it.isNotBlank() }?.let { add(it) } }
+                    }?.ifEmpty { item.optString("targetId").takeIf { it.isNotBlank() }?.let { listOf(it) } ?: emptyList() }
+                        ?: (item.optString("targetId").takeIf { it.isNotBlank() }?.let { listOf(it) } ?: emptyList()),
+                    noMatchUpSwipe = item.optBoolean("noMatchUpSwipe", false)
                 ))
             }
         }
