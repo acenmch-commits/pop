@@ -784,10 +784,11 @@ class AutoClickService : AccessibilityService() {
                     trueStep = field("识别到时跳转步骤（0 = 下一步）", old.trueStep.toString())
                     falseStep = field("未识别到时跳转步骤（0 = 下一步）", old.falseStep.toString())
                 }
-                {
-                    val swipeButton = panelButton(if (noMatchUpSwipe) "未识别到时自动上滑：开启 ✓" else "未识别到时自动上滑：关闭") {
+                run {
+                    lateinit var swipeButton: Button
+                    swipeButton = panelButton(if (noMatchUpSwipe) "未识别到时自动上滑：开启 ✓" else "未识别到时自动上滑：关闭") {
                         noMatchUpSwipe = !noMatchUpSwipe
-                        text = if (noMatchUpSwipe) "未识别到时自动上滑：开启 ✓" else "未识别到时自动上滑：关闭"
+                        swipeButton.text = if (noMatchUpSwipe) "未识别到时自动上滑：开启 ✓" else "未识别到时自动上滑：关闭"
                     }
                     form.addView(swipeButton)
                 }
