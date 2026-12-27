@@ -71,7 +71,6 @@ class AutoClickService : AccessibilityService() {
     private var flowNodes: List<FlowNode> = emptyList()
     private var flowIndex = 0
     private var flowClickRemaining = 0
-    private var flowImageNoMatchUpSwipe = false
     private data class FlowLoopFrame(val startIndex: Int, val endIndex: Int, var remaining: Int)
     private val flowLoopStack = ArrayDeque<FlowLoopFrame>()
 
@@ -572,12 +571,7 @@ class AutoClickService : AccessibilityService() {
         header.addView(panelText("流程自动化", 17f, true))
         content.addView(header)
         content.addView(panelText("按顺序添加动作；IF 的跳转目标填写步骤编号，0 表示紧接下一步。循环开始与循环结束需成对放置。", 10f, false))
-        val flowSwipeEnabled = FlowStore.imageNoMatchUpSwipeEnabled(this)
-        content.addView(panelButton(if (flowSwipeEnabled) "流程：未识别到图像自动上滑：开启 ✓" else "流程：未识别到图像自动上滑：关闭") {
-            FlowStore.saveImageNoMatchUpSwipeEnabled(this, !flowSwipeEnabled)
-            renderFlowEditor()
-        })
-        content.addView(panelText("开启后，流程中的图片 IF 判定为“否”或图片识别点击未命中时，先执行一次上滑，再继续原分支/下一步。", 10f, false))
+        content.addView(panelText("循环结束可选设置图像条件：识别到任一指定图像时退出循环；未识别到则继续下一轮。图片识别步骤可同时选择多个目标。", 10f, false))
         content.addView(panelText("流程步骤（" + flowEditorNodes.size + "）", 13f, true))
         flowEditorNodes.forEachIndexed { index, node ->
             val card = LinearLayout(this).apply {
@@ -732,7 +726,8 @@ class AutoClickService : AccessibilityService() {
         var x: EditText? = null; var y: EditText? = null; var x2: EditText? = null; var y2: EditText? = null
         var duration: EditText? = null; var repeats: EditText? = null; var threshold: EditText? = null
         var offsetX: EditText? = null; var offsetY: EditText? = null; var trueStep: EditText? = null; var falseStep: EditText? = null
-        var targetSpinner: Spinner? = null
+        var selectedTargetIds = old.targetIds.toMutableList()
+        var noMatchUpSwipe = old.noMatchUpSwipe
         var editDialog: AlertDialog? = null
         when (old.action) {
             FlowAction.CLICK -> {
@@ -747,30 +742,58 @@ class AutoClickService : AccessibilityService() {
                 duration = field("滑动时长（毫秒）", old.durationMs.toString())
             }
             FlowAction.WAIT -> duration = field("等待时长（毫秒）", old.durationMs.toString())
-            FlowAction.IMAGE_CLICK, FlowAction.IMAGE_IF -> {
+            FlowAction.IMAGE_CLICK, FlowAction.IMAGE_IF, FlowAction.LOOP_END -> {
                 val targets = AutomationStore.loadImageTargets(this)
-                form.addView(panelText("选择识别目标", 11f, false))
-                targetSpinner = Spinner(this)
-                targetSpinner!!.adapter = imageTargetAdapter(targets)
-                targetSpinner!!.setSelection(targets.indexOfFirst { it.id == old.targetId }.coerceAtLeast(0))
-                form.addView(targetSpinner)
+                val targetSummary = panelText("", 11f, false)
+                fun refreshTargetSummary() {
+                    val names = targets.filter { it.id in selectedTargetIds }.joinToString("、") { it.name }
+                    targetSummary.text = if (names.isBlank()) "未选择识别图片" else "已选：$names"
+                }
+                form.addView(panelText(if (old.action == FlowAction.LOOP_END) "循环退出条件（可不选）" else "选择识别图片（可多选）", 11f, false))
+                refreshTargetSummary()
+                form.addView(targetSummary)
+                form.addView(panelButton("选择识别图片（多选）") {
+                    val checked = BooleanArray(targets.size) { targets[it].id in selectedTargetIds }
+                    val names = targets.map { it.name }.toTypedArray()
+                    val picker = AlertDialog.Builder(this)
+                        .setTitle("选择一个或多个识别目标")
+                        .setMultiChoiceItems(names, checked) { _, which, isChecked ->
+                            val id = targets[which].id
+                            if (isChecked) { if (id !in selectedTargetIds) selectedTargetIds.add(id) }
+                            else selectedTargetIds.remove(id)
+                            refreshTargetSummary()
+                        }
+                        .setPositiveButton("完成", null)
+                        .setNegativeButton("取消", null)
+                        .create()
+                    showOverlayDialog(picker)
+                })
                 form.addView(panelButton("＋ 新增识别图片（截图框选）") {
                     editDialog?.dismiss()
                     captureAndSelectTemplate(AutomationMode.FLOW) { saved ->
-                        if (saved != null) editFlowNode(index, old.copy(targetId = saved.id))
+                        if (saved != null) editFlowNode(index, old.copy(
+                            targetId = saved.id,
+                            targetIds = (old.targetIds + saved.id).distinct()
+                        ))
                     }
                 })
                 threshold = field("识别阈值（0.50～0.99，越高越严格）", old.threshold.toString())
                 if (old.action == FlowAction.IMAGE_CLICK) {
-                    offsetX = field("点击偏移 X（相对目标中心）", old.offsetX.toString(), true)
-                    offsetY = field("点击偏移 Y（相对目标中心）", old.offsetY.toString(), true)
-                } else {
+                    offsetX = field("点击偏移 X（相对匹配目标中心）", old.offsetX.toString(), true)
+                    offsetY = field("点击偏移 Y（相对匹配目标中心）", old.offsetY.toString(), true)
+                } else if (old.action == FlowAction.IMAGE_IF) {
                     trueStep = field("识别到时跳转步骤（0 = 下一步）", old.trueStep.toString())
                     falseStep = field("未识别到时跳转步骤（0 = 下一步）", old.falseStep.toString())
                 }
+                if (old.action != FlowAction.LOOP_END || selectedTargetIds.isNotEmpty()) {
+                    form.addView(panelButton(if (noMatchUpSwipe) "未识别到时自动上滑：开启 ✓" else "未识别到时自动上滑：关闭") {
+                        noMatchUpSwipe = !noMatchUpSwipe
+                        (it as? Button)?.text = if (noMatchUpSwipe) "未识别到时自动上滑：开启 ✓" else "未识别到时自动上滑：关闭"
+                    })
+                }
             }
             FlowAction.LOOP_START -> repeats = field("循环次数（1～10000）", old.repeatCount.toString())
-            FlowAction.LOOP_END, FlowAction.END -> form.addView(panelText("此步骤无需额外参数。", 12f, false))
+            FlowAction.END -> form.addView(panelText("此步骤无需额外参数。", 12f, false))
         }
         val scroll = ScrollView(this).apply { addView(form) }
         val dialog = AlertDialog.Builder(this).setTitle(old.action.name).setView(scroll).setNegativeButton("取消", null)
@@ -779,13 +802,14 @@ class AutoClickService : AccessibilityService() {
                 fun iv(input: EditText?, fallback: Int) = input?.text?.toString()?.toIntOrNull() ?: fallback
                 fun lv(input: EditText?, fallback: Long) = input?.text?.toString()?.toLongOrNull() ?: fallback
                 val targets = AutomationStore.loadImageTargets(this)
-                val chosen = targetSpinner?.selectedItemPosition?.let { targets.getOrNull(it) }
                 val updated = old.copy(
                     x = fv(x, old.x), y = fv(y, old.y), x2 = fv(x2, old.x2), y2 = fv(y2, old.y2),
                     durationMs = lv(duration, old.durationMs).coerceIn(40L, 600_000L),
                     repeatCount = iv(repeats, old.repeatCount).coerceIn(1, 10_000),
                     threshold = fv(threshold, old.threshold).coerceIn(0.5f, 0.99f),
-                    targetId = chosen?.id ?: old.targetId,
+                    targetId = selectedTargetIds.firstOrNull() ?: old.targetId,
+                    targetIds = selectedTargetIds.distinct(),
+                    noMatchUpSwipe = noMatchUpSwipe,
                     offsetX = iv(offsetX, old.offsetX).coerceIn(-10000, 10000),
                     offsetY = iv(offsetY, old.offsetY).coerceIn(-10000, 10000),
                     trueStep = iv(trueStep, old.trueStep).coerceAtLeast(0),
@@ -1027,7 +1051,6 @@ class AutoClickService : AccessibilityService() {
         randomDelayMs = AutomationStore.randomDelayMs(this, activeMode)
         repeatLimit = AutomationStore.repeatCount(this, activeMode)
         imageNoMatchUpSwipe = AutomationStore.imageNoMatchUpSwipeEnabled(this)
-        flowImageNoMatchUpSwipe = FlowStore.imageNoMatchUpSwipeEnabled(this)
         completedLoops = 0
         currentStep = 0
         imageCheckInFlight = false
@@ -1084,8 +1107,8 @@ class AutoClickService : AccessibilityService() {
                     AutomationStore.loadImageTarget(this, target)?.let { target to it }
                 }.toMutableList()
                 val missing = flowNodes.firstOrNull { node ->
-                    (node.action == FlowAction.IMAGE_IF || node.action == FlowAction.IMAGE_CLICK) &&
-                        activeImageTargets.none { it.first.id == node.targetId }
+                    (node.action == FlowAction.IMAGE_IF || node.action == FlowAction.IMAGE_CLICK || node.action == FlowAction.LOOP_END) &&
+                        node.targetIds.isNotEmpty() && node.targetIds.none { id -> activeImageTargets.any { it.first.id == id } }
                 }
                 if (missing != null) {
                     Toast.makeText(this, "流程引用的识别目标不存在，请重新编辑该步骤", Toast.LENGTH_LONG).show()
@@ -1168,20 +1191,28 @@ class AutoClickService : AccessibilityService() {
                     Toast.makeText(this, "流程循环结构不完整，请检查循环开始/结束", Toast.LENGTH_LONG).show()
                     return
                 }
-                if (frame.remaining > 1) {
-                    frame.remaining--
-                    flowIndex = frame.startIndex + 1
-                } else {
-                    flowLoopStack.removeLast()
-                    flowIndex++
+                if (node.targetIds.isNotEmpty()) {
+                    evaluateFlowImageNode(node, generation)
+                    return
                 }
-                executeFlowNode(generation)
+                advanceFlowLoop(frame, generation)
             }
             FlowAction.END -> {
                 stopAutomation()
                 Toast.makeText(this, "流程主动结束", Toast.LENGTH_SHORT).show()
             }
         }
+    }
+
+    private fun advanceFlowLoop(frame: FlowLoopFrame, generation: Int) {
+        if (frame.remaining > 1) {
+            frame.remaining--
+            flowIndex = frame.startIndex + 1
+        } else {
+            flowLoopStack.removeLast()
+            flowIndex++
+        }
+        executeFlowNode(generation)
     }
 
     private fun dispatchFlowGesture(
@@ -1253,8 +1284,9 @@ class AutoClickService : AccessibilityService() {
 
     private fun evaluateFlowImageNode(node: FlowNode, generation: Int) {
         if (!isRunActive(generation)) return
-        val target = activeImageTargets.firstOrNull { it.first.id == node.targetId }
-        if (target == null) {
+        val ids = node.targetIds.ifEmpty { listOf(node.targetId).filter { it.isNotBlank() } }
+        val targets = activeImageTargets.filter { it.first.id in ids }
+        if (targets.isEmpty()) {
             stopAutomation()
             Toast.makeText(this, "流程引用的图片目标不可用", Toast.LENGTH_LONG).show()
             return
@@ -1276,43 +1308,58 @@ class AutoClickService : AccessibilityService() {
             }
             consecutiveCaptureFailures = 0
             matcherExecutor.execute {
-                val match = runCatching { ImageMatcher.findMatch(frame, target.second, node.threshold) }.getOrNull()
+                var best: Pair<ImageTarget, ImageMatch>? = null
+                targets.forEach { (target, template) ->
+                    val candidate = runCatching { ImageMatcher.findMatch(frame, template, node.threshold) }.getOrNull()
+                    if (candidate != null && (best == null || candidate.score > best!!.second.score)) {
+                        best = target to candidate
+                    }
+                }
+                val result = best
                 frame.recycle()
                 handler.post {
                     if (!isRunActive(generation)) return@post
-                    if (node.action == FlowAction.IMAGE_IF) {
-                        val matched = match != null
-                        val destination = if (matched) node.trueStep else node.falseStep
-                        val nextIndex = if (destination <= 0) flowIndex + 1 else destination - 1
-                        val continueBranch: () -> Unit = {
-                            jumpFlowTo(nextIndex)
-                            handler.postDelayed({ executeFlowNode(generation) }, nextDelay())
-                            Unit
+                    val matched = result != null
+                    val continueNext: () -> Unit = {
+                        when (node.action) {
+                            FlowAction.IMAGE_IF -> {
+                                val destination = if (matched) node.trueStep else node.falseStep
+                                val nextIndex = if (destination <= 0) flowIndex + 1 else destination - 1
+                                jumpFlowTo(nextIndex)
+                                handler.postDelayed({ executeFlowNode(generation) }, nextDelay())
+                            }
+                            FlowAction.LOOP_END -> {
+                                val frame = flowLoopStack.lastOrNull()
+                                if (frame == null || frame.endIndex != flowIndex) {
+                                    stopAutomation()
+                                    Toast.makeText(this, "循环状态异常，流程已停止", Toast.LENGTH_LONG).show()
+                                } else if (matched) {
+                                    flowLoopStack.removeLast()
+                                    flowIndex++
+                                    executeFlowNode(generation)
+                                } else {
+                                    advanceFlowLoop(frame, generation)
+                                }
+                            }
+                            FlowAction.IMAGE_CLICK -> if (matched && result != null) {
+                                val (screenWidth, screenHeight) = realScreenSize()
+                                val clickX = (result.second.x + node.offsetX).coerceIn(0f, (screenWidth - 1).coerceAtLeast(0).toFloat())
+                                val clickY = (result.second.y + node.offsetY).coerceIn(0f, (screenHeight - 1).coerceAtLeast(0).toFloat())
+                                dispatchFlowGesture(clickX, clickY, clickX, clickY, 60L, generation) {
+                                    flowIndex++
+                                    handler.postDelayed({ executeFlowNode(generation) }, nextDelay())
+                                }
+                            } else {
+                                flowIndex++
+                                handler.postDelayed({ executeFlowNode(generation) }, nextDelay())
+                            }
+                            else -> Unit
                         }
-                        if (!matched && flowImageNoMatchUpSwipe) {
-                            dispatchFlowNoMatchUpSwipe(generation, continueBranch)
-                        } else {
-                            continueBranch()
-                        }
-                    } else if (match != null) {
-                        val (screenWidth, screenHeight) = realScreenSize()
-                        val clickX = (match.x + node.offsetX).coerceIn(0f, (screenWidth - 1).coerceAtLeast(0).toFloat())
-                        val clickY = (match.y + node.offsetY).coerceIn(0f, (screenHeight - 1).coerceAtLeast(0).toFloat())
-                        dispatchFlowGesture(clickX, clickY, clickX, clickY, 60L, generation) {
-                            flowIndex++
-                            handler.postDelayed({ executeFlowNode(generation) }, nextDelay())
-                        }
+                    }
+                    if (!matched && node.noMatchUpSwipe) {
+                        dispatchFlowNoMatchUpSwipe(generation, continueNext)
                     } else {
-                        val continueNext: () -> Unit = {
-                            flowIndex++
-                            handler.postDelayed({ executeFlowNode(generation) }, nextDelay())
-                            Unit
-                        }
-                        if (flowImageNoMatchUpSwipe) {
-                            dispatchFlowNoMatchUpSwipe(generation, continueNext)
-                        } else {
-                            continueNext()
-                        }
+                        continueNext()
                     }
                 }
             }
