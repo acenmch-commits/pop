@@ -1029,6 +1029,171 @@ class AutoClickService : AccessibilityService() {
         }
     }
 
+    private fun executeFlowNode(generation: Int) {
+        if (!isRunActive(generation)) return
+        if (flowIndex !in flowNodes.indices) {
+            stopAutomation()
+            Toast.makeText(this, "流程执行完成", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val node = flowNodes[flowIndex]
+        when (node.action) {
+            FlowAction.CLICK -> {
+                if (flowClickRemaining <= 0) flowClickRemaining = node.repeatCount.coerceAtLeast(1)
+                dispatchFlowGesture(node.x, node.y, node.x, node.y, node.durationMs.coerceIn(40L, 500L), generation) {
+                    flowClickRemaining--
+                    if (flowClickRemaining > 0) {
+                        handler.postDelayed({ executeFlowNode(generation) }, nextDelay())
+                    } else {
+                        flowIndex++
+                        handler.postDelayed({ executeFlowNode(generation) }, nextDelay())
+                    }
+                }
+            }
+            FlowAction.SWIPE -> dispatchFlowGesture(
+                node.x, node.y, node.x2, node.y2, node.durationMs.coerceIn(80L, 10_000L), generation
+            ) {
+                flowIndex++
+                handler.postDelayed({ executeFlowNode(generation) }, nextDelay())
+            }
+            FlowAction.WAIT -> {
+                handler.postDelayed({
+                    if (isRunActive(generation)) {
+                        flowIndex++
+                        executeFlowNode(generation)
+                    }
+                }, node.durationMs.coerceIn(40L, 600_000L))
+            }
+            FlowAction.IMAGE_IF, FlowAction.IMAGE_CLICK -> evaluateFlowImageNode(node, generation)
+            FlowAction.LOOP_START -> {
+                val endIndex = (flowIndex + 1 until flowNodes.size).firstOrNull {
+                    flowNodes[it].action == FlowAction.LOOP_END && flowNodes[it].loopId == node.loopId
+                }
+                if (endIndex == null) {
+                    stopAutomation()
+                    Toast.makeText(this, "流程循环缺少对应的循环结束步骤", Toast.LENGTH_LONG).show()
+                    return
+                }
+                flowLoopStack.addLast(FlowLoopFrame(flowIndex, endIndex, node.repeatCount.coerceAtLeast(1)))
+                flowIndex++
+                executeFlowNode(generation)
+            }
+            FlowAction.LOOP_END -> {
+                val frame = flowLoopStack.lastOrNull()
+                if (frame == null || frame.endIndex != flowIndex) {
+                    stopAutomation()
+                    Toast.makeText(this, "流程循环结构不完整，请检查循环开始/结束", Toast.LENGTH_LONG).show()
+                    return
+                }
+                if (frame.remaining > 1) {
+                    frame.remaining--
+                    flowIndex = frame.startIndex + 1
+                } else {
+                    flowLoopStack.removeLast()
+                    flowIndex++
+                }
+                executeFlowNode(generation)
+            }
+            FlowAction.END -> {
+                stopAutomation()
+                Toast.makeText(this, "流程主动结束", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun dispatchFlowGesture(
+        startX: Float,
+        startY: Float,
+        endX: Float,
+        endY: Float,
+        durationMs: Long,
+        generation: Int,
+        onCompleted: () -> Unit
+    ) {
+        if (!isRunActive(generation)) return
+        val path = Path().apply {
+            moveTo(startX, startY)
+            lineTo(endX, endY)
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs))
+            .build()
+        val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                if (!isRunActive(generation)) return
+                consecutiveGestureCancellations = 0
+                onCompleted()
+            }
+
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                retryFlowNode(generation)
+            }
+        }, null)
+        if (!accepted) retryFlowNode(generation)
+    }
+
+    private fun retryFlowNode(generation: Int) {
+        if (!isRunActive(generation)) return
+        consecutiveGestureCancellations++
+        if (consecutiveGestureCancellations > 40) {
+            stopAutomation()
+            Toast.makeText(this, "流程动作连续被触摸打断，已暂停", Toast.LENGTH_LONG).show()
+            return
+        }
+        val delay = (250L + consecutiveGestureCancellations * 100L).coerceAtMost(2_000L)
+        handler.postDelayed({ executeFlowNode(generation) }, delay)
+    }
+
+    private fun evaluateFlowImageNode(node: FlowNode, generation: Int) {
+        if (!isRunActive(generation)) return
+        val target = activeImageTargets.firstOrNull { it.first.id == node.targetId }
+        if (target == null) {
+            stopAutomation()
+            Toast.makeText(this, "流程引用的图片目标不可用", Toast.LENGTH_LONG).show()
+            return
+        }
+        captureScreenshotWithoutFloatingUi(restoreAfterCapture = true, generation = generation) { frame ->
+            if (!isRunActive(generation)) {
+                frame?.recycle()
+                return@captureScreenshotWithoutFloatingUi
+            }
+            if (frame == null) {
+                consecutiveCaptureFailures++
+                if (consecutiveCaptureFailures <= 8) {
+                    handler.postDelayed({ evaluateFlowImageNode(node, generation) }, 500L * consecutiveCaptureFailures)
+                } else {
+                    stopAutomation()
+                    Toast.makeText(this, "流程截图连续失败，已暂停", Toast.LENGTH_LONG).show()
+                }
+                return@captureScreenshotWithoutFloatingUi
+            }
+            consecutiveCaptureFailures = 0
+            matcherExecutor.execute {
+                val match = runCatching { ImageMatcher.findMatch(frame, target.second, node.threshold) }.getOrNull()
+                frame.recycle()
+                handler.post {
+                    if (!isRunActive(generation)) return@post
+                    if (node.action == FlowAction.IMAGE_IF) {
+                        val destination = if (match != null) node.trueStep else node.falseStep
+                        flowIndex = if (destination <= 0) flowIndex + 1 else destination - 1
+                        handler.postDelayed({ executeFlowNode(generation) }, nextDelay())
+                    } else if (match != null) {
+                        val (screenWidth, screenHeight) = realScreenSize()
+                        val clickX = (match.x + node.offsetX).coerceIn(0f, (screenWidth - 1).coerceAtLeast(0).toFloat())
+                        val clickY = (match.y + node.offsetY).coerceIn(0f, (screenHeight - 1).coerceAtLeast(0).toFloat())
+                        dispatchFlowGesture(clickX, clickY, clickX, clickY, 60L, generation) {
+                            flowIndex++
+                            handler.postDelayed({ executeFlowNode(generation) }, nextDelay())
+                        }
+                    } else {
+                        flowIndex++
+                        handler.postDelayed({ executeFlowNode(generation) }, nextDelay())
+                    }
+                }
+            }
+        }
+    }
+
     private fun isRunActive(generation: Int): Boolean =
         running && generation == runGeneration
 
