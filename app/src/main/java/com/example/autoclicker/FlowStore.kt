@@ -5,7 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
-enum class FlowAction { CLICK, SWIPE, WAIT, IMAGE_IF, LOOP_START, LOOP_END, END }
+enum class FlowAction { CLICK, SWIPE, WAIT, IMAGE_CLICK, IMAGE_IF, LOOP_START, LOOP_END, END }
 
 data class FlowNode(
     val id: String = UUID.randomUUID().toString(),
@@ -16,6 +16,8 @@ data class FlowNode(
     val y2: Float = 0f,
     val durationMs: Long = 500L,
     val targetId: String = "",
+    val offsetX: Int = 0,
+    val offsetY: Int = 0,
     val threshold: Float = 0.88f,
     val trueStep: Int = 0,
     val falseStep: Int = 0,
@@ -27,6 +29,7 @@ data class FlowNode(
         put("x", x.toDouble()); put("y", y.toDouble())
         put("x2", x2.toDouble()); put("y2", y2.toDouble())
         put("durationMs", durationMs); put("targetId", targetId)
+        put("offsetX", offsetX); put("offsetY", offsetY)
         put("threshold", threshold.toDouble()); put("trueStep", trueStep)
         put("falseStep", falseStep); put("repeatCount", repeatCount); put("loopId", loopId)
     }
@@ -37,6 +40,7 @@ data class FlowNode(
             FlowAction.CLICK -> "$prefix  点击  (" + x.toInt() + ", " + y.toInt() + ")"
             FlowAction.SWIPE -> "$prefix  滑动  (" + x.toInt() + ", " + y.toInt() + ") → (" + x2.toInt() + ", " + y2.toInt() + ")"
             FlowAction.WAIT -> "$prefix  等待  " + durationMs + "ms"
+            FlowAction.IMAGE_CLICK -> "$prefix  图片识别点击  " + targetId
             FlowAction.IMAGE_IF -> "$prefix  IF 图片识别  (是→" + trueStep + " / 否→" + falseStep + ")"
             FlowAction.LOOP_START -> "$prefix  循环开始  " + repeatCount + " 次"
             FlowAction.LOOP_END -> "$prefix  循环结束"
@@ -125,6 +129,8 @@ object FlowStore {
                     y2 = item.optDouble("y2", 0.0).toFloat(),
                     durationMs = item.optLong("durationMs", 500L).coerceIn(40L, 600_000L),
                     targetId = item.optString("targetId"),
+                    offsetX = item.optInt("offsetX", 0),
+                    offsetY = item.optInt("offsetY", 0),
                     threshold = item.optDouble("threshold", 0.88).toFloat().coerceIn(0.5f, 0.99f),
                     trueStep = item.optInt("trueStep", 0).coerceAtLeast(0),
                     falseStep = item.optInt("falseStep", 0).coerceAtLeast(0),
