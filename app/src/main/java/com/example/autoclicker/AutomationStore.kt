@@ -209,7 +209,9 @@ object AutomationStore {
         saveImageNoMatchUpSwipeEnabled(context, profile.imageNoMatchUpSwipe)
         if (profile.singleX >= 0f && profile.singleY >= 0f) saveSinglePoint(context, profile.singleX, profile.singleY)
         saveSteps(context, profile.steps)
-        saveImageTargets(context, profile.imageTargets)
+        // Image templates are a shared library, not task-owned data.
+        // A task only stores references to template IDs; switching tasks must
+        // never replace the global image-target catalog.
         return settingsSaved
     }
 
@@ -342,7 +344,14 @@ object AutomationStore {
             emptyList()
         }
 
-        if (result.isNotEmpty()) return result
+        // Recover screenshots that were hidden from the catalog by older task
+        // switching behavior. The PNG files were not deleted; task profiles may
+        // still contain their metadata, and the filename preserves the target ID.
+        val recovered = recoverImageTargetsFromDisk(context, result)
+        if (recovered.isNotEmpty()) {
+            if (recovered != result) saveImageTargets(context, recovered)
+            return recovered
+        }
 
         // Migrate the single-template file created by older Pop versions.
         val legacy = File(context.filesDir, LEGACY_TEMPLATE_FILE)
@@ -352,6 +361,56 @@ object AutomationStore {
             return migrated
         }
         return emptyList()
+    }
+
+    private fun recoverImageTargetsFromDisk(
+        context: Context,
+        currentTargets: List<ImageTarget>
+    ): List<ImageTarget> {
+        val metadataById = LinkedHashMap<String, ImageTarget>()
+        currentTargets.forEach { metadataById[it.id] = it }
+
+        // Older versions stored a snapshot of target metadata in each task.
+        // Use those snapshots only for recovery, never as the active library.
+        val profiles = runCatching {
+            JSONArray(prefs(context).getString(KEY_TASK_PROFILES, "[]") ?: "[]")
+        }.getOrNull() ?: JSONArray()
+        for (i in 0 until profiles.length()) {
+            val targets = profiles.optJSONObject(i)?.optJSONArray("imageTargets") ?: continue
+            for (j in 0 until targets.length()) {
+                val item = targets.optJSONObject(j) ?: continue
+                val id = item.optString("id")
+                val fileName = item.optString("fileName")
+                if (id.isNotBlank() && fileName.isNotBlank() && !metadataById.containsKey(id)) {
+                    metadataById[id] = ImageTarget(
+                        id,
+                        item.optString("name", "识别目标").ifBlank { "识别目标" },
+                        fileName,
+                        item.optInt("clickOffsetX", 0),
+                        item.optInt("clickOffsetY", 0)
+                    )
+                }
+            }
+        }
+
+        val directoryFiles = context.filesDir.listFiles() ?: return currentTargets
+        val recovered = currentTargets.toMutableList()
+        val knownIds = recovered.mapTo(HashSet()) { it.id }
+        for (file in directoryFiles) {
+            if (!file.isFile || !file.name.startsWith("pop_target_") ||
+                !file.name.endsWith(".png") || file.length() <= 0L) continue
+            val idFromName = file.name.removePrefix("pop_target_").removeSuffix(".png")
+            if (idFromName.isBlank() || !knownIds.add(idFromName)) continue
+            val metadata = metadataById[idFromName]
+            recovered.add(
+                metadata?.copy(fileName = file.name) ?: ImageTarget(
+                    id = idFromName,
+                    name = "恢复的识别目标 " + (recovered.size + 1),
+                    fileName = file.name
+                )
+            )
+        }
+        return recovered
     }
 
     private fun saveImageTargets(context: Context, targets: List<ImageTarget>): Boolean {
