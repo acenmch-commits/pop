@@ -10,7 +10,7 @@ import java.io.FileOutputStream
 import java.util.UUID
 
 enum class StepAction { CLICK, SWIPE }
-enum class AutomationMode { SINGLE, SEQUENCE, IMAGE }
+enum class AutomationMode { SINGLE, SEQUENCE, IMAGE, FLOW }
 
 data class ClickStep(
     val action: StepAction,
