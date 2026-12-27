@@ -41,7 +41,8 @@ data class RunTaskProfile(
     val mode: AutomationMode,
     val intervalMs: Long,
     val randomDelayMs: Long,
-    val repeatCount: Int
+    val repeatCount: Int,
+    val imageNoMatchUpSwipe: Boolean = false
 )
 
 data class ImageTarget(
@@ -154,6 +155,7 @@ object AutomationStore {
             put("intervalMs", profile.intervalMs.coerceIn(60L, 60_000L))
             put("randomDelayMs", profile.randomDelayMs.coerceIn(0L, 30_000L))
             put("repeatCount", profile.repeatCount.coerceAtLeast(0))
+            put("imageNoMatchUpSwipe", profile.imageNoMatchUpSwipe)
         })
         return prefs(context).edit().putString(KEY_TASK_PROFILES, kept.toString()).commit()
     }
@@ -172,7 +174,8 @@ object AutomationStore {
                         name, mode,
                         item.optLong("intervalMs", 500L).coerceIn(60L, 60_000L),
                         item.optLong("randomDelayMs", 0L).coerceIn(0L, 30_000L),
-                        item.optInt("repeatCount", 0).coerceAtLeast(0)
+                        item.optInt("repeatCount", 0).coerceAtLeast(0),
+                        item.optBoolean("imageNoMatchUpSwipe", false)
                     )
                 )
             }
@@ -181,7 +184,11 @@ object AutomationStore {
 
     fun applyTaskProfile(context: Context, profile: RunTaskProfile): Boolean {
         saveMode(context, profile.mode)
-        return saveClickSettings(context, profile.mode, profile.intervalMs, profile.randomDelayMs, profile.repeatCount)
+        val settingsSaved = saveClickSettings(
+            context, profile.mode, profile.intervalMs, profile.randomDelayMs, profile.repeatCount
+        )
+        saveImageNoMatchUpSwipeEnabled(context, profile.imageNoMatchUpSwipe)
+        return settingsSaved
     }
 
     fun mode(context: Context): AutomationMode = runCatching {

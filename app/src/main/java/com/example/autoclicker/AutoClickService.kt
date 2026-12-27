@@ -472,7 +472,10 @@ class AutoClickService : AccessibilityService() {
             } else if (savePanelSettings(mode, intervalInput, jitterInput, countInput)) {
                 val saved = AutomationStore.saveTaskProfile(
                     this,
-                    RunTaskProfile(taskName, mode, intervalMs, randomDelayMs, repeatLimit)
+                    RunTaskProfile(
+                        taskName, mode, intervalMs, randomDelayMs, repeatLimit,
+                        AutomationStore.imageNoMatchUpSwipeEnabled(this)
+                    )
                 )
                 Toast.makeText(this, if (saved) "任务已保存" else "任务保存失败", Toast.LENGTH_SHORT).show()
                 showModeSettingsPanel(mode)
@@ -495,7 +498,7 @@ class AutoClickService : AccessibilityService() {
             savePanelSettings(mode, intervalInput, jitterInput, countInput)
         })
         content.addView(panelButton(if (running) "■ 停止任务" else "▶ 保存并开始") {
-            if (savePanelSettings(intervalInput, jitterInput, countInput)) {
+            if (savePanelSettings(mode, intervalInput, jitterInput, countInput)) {
                 if (running) stopAutomation() else startAutomation()
                 removeSettingsPanel()
             }
@@ -1057,6 +1060,8 @@ class AutoClickService : AccessibilityService() {
         generation: Int? = null,
         onCaptured: (Bitmap?) -> Unit
     ) {
+        // During image runs, keep the floating stop/control bubble mounted and visible
+        // on every scan cycle. Repeated visibility changes cause perceived flicker.
         val keepFloatingControlVisible = running && activeMode == AutomationMode.IMAGE
         if (!keepFloatingControlVisible) hideFloatingUiForCapture()
         handler.postDelayed({
