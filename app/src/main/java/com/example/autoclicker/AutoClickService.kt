@@ -739,7 +739,6 @@ class AutoClickService : AccessibilityService() {
         updateFloatingControl()
         if (activeMode == AutomationMode.IMAGE) {
             removePointMarker()
-            hideFloatingUiForCapture()
             scheduleImageCheck(0L, generation)
         } else {
             executeCurrentStep(generation)
@@ -1058,7 +1057,8 @@ class AutoClickService : AccessibilityService() {
         generation: Int? = null,
         onCaptured: (Bitmap?) -> Unit
     ) {
-        hideFloatingUiForCapture()
+        val keepFloatingControlVisible = running && activeMode == AutomationMode.IMAGE
+        if (!keepFloatingControlVisible) hideFloatingUiForCapture()
         handler.postDelayed({
             captureScreenshot { bitmap ->
                 val keepHiddenForImageRun = running && activeMode == AutomationMode.IMAGE
