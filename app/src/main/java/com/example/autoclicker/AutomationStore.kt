@@ -110,12 +110,6 @@ object AutomationStore {
             .commit()
     }
 
-    fun intervalMs(context: Context): Long =
-        prefs(context).getLong(KEY_INTERVAL, 500L).coerceIn(60L, 60_000L)
-
-    fun repeatCount(context: Context): Int =
-        prefs(context).getInt(KEY_REPEATS, 0).coerceAtLeast(0)
-
     /**
      * Synchronous commit prevents the next start action from racing an asynchronous
      * preference write. Count means clicks in SINGLE/IMAGE mode, or completed
