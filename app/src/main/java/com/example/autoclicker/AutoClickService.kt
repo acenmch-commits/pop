@@ -668,16 +668,15 @@ class AutoClickService : AccessibilityService() {
     }
 
     private fun chooseFlowAction() {
-        val labels = arrayOf("固定位置点击", "滑动", "等待", "图片识别后点击", "IF 图片识别判断", "循环开始", "循环结束", "结束流程")
+        val labels = arrayOf("固定位置点击", "滑动", "等待", "图片识别后点击", "循环开始", "循环结束", "结束流程")
         val dialog = AlertDialog.Builder(this).setTitle("添加流程步骤").setItems(labels) { _, which ->
             val action = when (which) {
                 0 -> FlowAction.CLICK
                 1 -> FlowAction.SWIPE
                 2 -> FlowAction.WAIT
                 3 -> FlowAction.IMAGE_CLICK
-                4 -> FlowAction.IMAGE_IF
-                5 -> FlowAction.LOOP_START
-                6 -> FlowAction.LOOP_END
+                4 -> FlowAction.LOOP_START
+                5 -> FlowAction.LOOP_END
                 else -> FlowAction.END
             }
             val node = when (action) {
@@ -786,10 +785,11 @@ class AutoClickService : AccessibilityService() {
                     falseStep = field("未识别到时跳转步骤（0 = 下一步）", old.falseStep.toString())
                 }
                 if (old.action != FlowAction.LOOP_END || selectedTargetIds.isNotEmpty()) {
-                    form.addView(panelButton(if (noMatchUpSwipe) "未识别到时自动上滑：开启 ✓" else "未识别到时自动上滑：关闭") {
+                    val swipeButton = panelButton(if (noMatchUpSwipe) "未识别到时自动上滑：开启 ✓" else "未识别到时自动上滑：关闭") {
                         noMatchUpSwipe = !noMatchUpSwipe
-                        (it as? Button)?.text = if (noMatchUpSwipe) "未识别到时自动上滑：开启 ✓" else "未识别到时自动上滑：关闭"
-                    })
+                        text = if (noMatchUpSwipe) "未识别到时自动上滑：开启 ✓" else "未识别到时自动上滑：关闭"
+                    }
+                    form.addView(swipeButton)
                 }
             }
             FlowAction.LOOP_START -> repeats = field("循环次数（1～10000）", old.repeatCount.toString())
@@ -807,7 +807,7 @@ class AutoClickService : AccessibilityService() {
                     durationMs = lv(duration, old.durationMs).coerceIn(40L, 600_000L),
                     repeatCount = iv(repeats, old.repeatCount).coerceIn(1, 10_000),
                     threshold = fv(threshold, old.threshold).coerceIn(0.5f, 0.99f),
-                    targetId = selectedTargetIds.firstOrNull() ?: old.targetId,
+                    targetId = selectedTargetIds.firstOrNull().orEmpty(),
                     targetIds = selectedTargetIds.distinct(),
                     noMatchUpSwipe = noMatchUpSwipe,
                     offsetX = iv(offsetX, old.offsetX).coerceIn(-10000, 10000),
