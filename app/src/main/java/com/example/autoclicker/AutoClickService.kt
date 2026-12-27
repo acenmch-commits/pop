@@ -982,9 +982,10 @@ class AutoClickService : AccessibilityService() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = (x - dp(17)).toInt().coerceAtLeast(0)
-            y = (y - dp(17)).toInt().coerceAtLeast(0)
         }
+        // Qualify the layout params to avoid shadowing the Float x/y function arguments.
+        params.x = (x - dp(17)).toInt().coerceAtLeast(0)
+        params.y = (y - dp(17)).toInt().coerceAtLeast(0)
         clickIndicatorView = view
         runCatching { windowManager?.addView(view, params) }.onFailure {
             clickIndicatorView = null
