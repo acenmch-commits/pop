@@ -53,6 +53,13 @@ object FlowStore {
     private const val PREFS = "pop_flow_tasks"
     private const val CURRENT = "current_flow"
     private const val PROFILES = "flow_profiles"
+    private const val KEY_FLOW_IMAGE_NO_MATCH_SWIPE = "flow_image_no_match_up_swipe"
+
+    fun imageNoMatchUpSwipeEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_FLOW_IMAGE_NO_MATCH_SWIPE, false)
+
+    fun saveImageNoMatchUpSwipeEnabled(context: Context, enabled: Boolean): Boolean =
+        prefs(context).edit().putBoolean(KEY_FLOW_IMAGE_NO_MATCH_SWIPE, enabled).commit()
 
     fun loadCurrent(context: Context): List<FlowNode> =
         parse(prefs(context).getString(CURRENT, "[]") ?: "[]")
