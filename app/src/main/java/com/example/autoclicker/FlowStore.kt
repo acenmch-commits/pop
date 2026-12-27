@@ -34,14 +34,14 @@ data class FlowNode(
         put("falseStep", falseStep); put("repeatCount", repeatCount); put("loopId", loopId)
     }
 
-    fun label(index: Int): String {
+    fun label(index: Int, targetName: String = targetId): String {
         val prefix = "%02d".format(index + 1)
         return when (action) {
             FlowAction.CLICK -> "$prefix  点击  (" + x.toInt() + ", " + y.toInt() + ")"
             FlowAction.SWIPE -> "$prefix  滑动  (" + x.toInt() + ", " + y.toInt() + ") → (" + x2.toInt() + ", " + y2.toInt() + ")"
             FlowAction.WAIT -> "$prefix  等待  " + durationMs + "ms"
-            FlowAction.IMAGE_CLICK -> "$prefix  图片识别点击  " + targetId
-            FlowAction.IMAGE_IF -> "$prefix  IF 图片识别  (是→" + trueStep + " / 否→" + falseStep + ")"
+            FlowAction.IMAGE_CLICK -> "$prefix  图片识别点击  " + targetName
+            FlowAction.IMAGE_IF -> "$prefix  IF 图片识别  " + targetName + " (是→" + trueStep + " / 否→" + falseStep + ")"
             FlowAction.LOOP_START -> "$prefix  循环开始  " + repeatCount + " 次"
             FlowAction.LOOP_END -> "$prefix  循环结束"
             FlowAction.END -> "$prefix  结束流程"
