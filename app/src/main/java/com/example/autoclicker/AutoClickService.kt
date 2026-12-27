@@ -641,7 +641,7 @@ class AutoClickService : AccessibilityService() {
 
     private fun chooseFlowAction() {
         val labels = arrayOf("固定位置点击", "滑动", "等待", "图片识别后点击", "IF 图片识别判断", "循环开始", "循环结束", "结束流程")
-        AlertDialog.Builder(this).setTitle("添加流程步骤").setItems(labels) { _, which ->
+        val dialog = AlertDialog.Builder(this).setTitle("添加流程步骤").setItems(labels) { _, which ->
             val action = when (which) {
                 0 -> FlowAction.CLICK
                 1 -> FlowAction.SWIPE
@@ -684,7 +684,8 @@ class AutoClickService : AccessibilityService() {
             flowEditorNodes.add(node)
             renderFlowEditor()
             editFlowNode(flowEditorNodes.lastIndex)
-        }.show()
+        }.create()
+        showOverlayDialog(dialog)
     }
 
     private fun editFlowNode(index: Int) {
@@ -734,7 +735,7 @@ class AutoClickService : AccessibilityService() {
             FlowAction.LOOP_END, FlowAction.END -> form.addView(panelText("此步骤无需额外参数。", 12f, false))
         }
         val scroll = ScrollView(this).apply { addView(form) }
-        AlertDialog.Builder(this).setTitle(old.action.name).setView(scroll).setNegativeButton("取消", null)
+        val dialog = AlertDialog.Builder(this).setTitle(old.action.name).setView(scroll).setNegativeButton("取消", null)
             .setPositiveButton("保存") { _, _ ->
                 fun fv(input: EditText?, fallback: Float) = input?.text?.toString()?.toFloatOrNull() ?: fallback
                 fun iv(input: EditText?, fallback: Int) = input?.text?.toString()?.toIntOrNull() ?: fallback
@@ -753,7 +754,16 @@ class AutoClickService : AccessibilityService() {
                     falseStep = iv(falseStep, old.falseStep).coerceAtLeast(0)
                 )
                 renderFlowEditor()
-            }.show()
+            }.create()
+        showOverlayDialog(dialog)
+    }
+
+    // AccessibilityService is not an Activity. Dialogs created from its context must
+    // use the same overlay window type as the floating control, otherwise Android/OEM
+    // window-token handling can tear down the service and remove every floating view.
+    private fun showOverlayDialog(dialog: AlertDialog) {
+        dialog.window?.setType(overlayType())
+        dialog.show()
     }
 
     private fun reopenSettingsForMode(mode: AutomationMode) {
