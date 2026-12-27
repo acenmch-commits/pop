@@ -138,10 +138,13 @@ object FlowStore {
                     falseStep = item.optInt("falseStep", 0).coerceAtLeast(0),
                     repeatCount = item.optInt("repeatCount", 2).coerceIn(1, 10_000),
                     loopId = item.optString("loopId"),
-                    targetIds = item.optJSONArray("targetIds")?.let { ids ->
-                        buildList { for (j in 0 until ids.length()) ids.optString(j).takeIf { it.isNotBlank() }?.let { add(it) } }
-                    }?.ifEmpty { item.optString("targetId").takeIf { it.isNotBlank() }?.let { listOf(it) } ?: emptyList() }
-                        ?: (item.optString("targetId").takeIf { it.isNotBlank() }?.let { listOf(it) } ?: emptyList()),
+                    targetIds = if (item.has("targetIds")) {
+                        item.optJSONArray("targetIds")?.let { ids ->
+                            buildList { for (j in 0 until ids.length()) ids.optString(j).takeIf { it.isNotBlank() }?.let { add(it) } }
+                        } ?: emptyList()
+                    } else {
+                        item.optString("targetId").takeIf { it.isNotBlank() }?.let { listOf(it) } ?: emptyList()
+                    },
                     noMatchUpSwipe = item.optBoolean("noMatchUpSwipe", false)
                 ))
             }
