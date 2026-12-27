@@ -836,6 +836,7 @@ class AutoClickService : AccessibilityService() {
         if (!isRunActive(generation) || (imageCheckInFlight && imageCheckGeneration == generation)) return
         handler.postDelayed({
             if (!isRunActive(generation) || (imageCheckInFlight && imageCheckGeneration == generation)) return@postDelayed
+            hideClickPositionIndicator()
             imageCheckInFlight = true
             imageCheckGeneration = generation
             val targetsSnapshot = activeImageTargets.toList()
