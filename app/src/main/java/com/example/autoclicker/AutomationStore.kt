@@ -36,6 +36,14 @@ data class ClickStep(
     }
 }
 
+data class RunTaskProfile(
+    val name: String,
+    val mode: AutomationMode,
+    val intervalMs: Long,
+    val randomDelayMs: Long,
+    val repeatCount: Int
+)
+
 data class ImageTarget(
     val id: String,
     val name: String,
@@ -56,6 +64,7 @@ object AutomationStore {
     private const val KEY_SHOW_POINT_MARKER = "show_point_marker"
     private const val KEY_IMAGE_TARGETS = "image_targets"
     private const val KEY_IMAGE_NO_MATCH_SWIPE = "image_no_match_swipe"
+    private const val KEY_TASK_PROFILES = "task_profiles"
     private const val LEGACY_TEMPLATE_FILE = "pop_target_template.png"
 
     private fun prefs(context: Context) =
@@ -112,19 +121,74 @@ object AutomationStore {
      * preference write. Count means clicks in SINGLE/IMAGE mode, or completed
      * action-sequence rounds in SEQUENCE mode. Zero means unlimited.
      */
+    private fun modeKey(base: String, mode: AutomationMode) = base + "_" + mode.name.lowercase()
+
     fun saveClickSettings(
         context: Context,
+        mode: AutomationMode,
         intervalMs: Long,
         randomDelayMs: Long,
         repeatCount: Int
     ): Boolean = prefs(context).edit()
-        .putLong(KEY_INTERVAL, intervalMs.coerceIn(60L, 60_000L))
-        .putLong(KEY_RANDOM_DELAY, randomDelayMs.coerceIn(0L, 30_000L))
-        .putInt(KEY_REPEATS, repeatCount.coerceAtLeast(0))
+        .putLong(modeKey(KEY_INTERVAL, mode), intervalMs.coerceIn(60L, 60_000L))
+        .putLong(modeKey(KEY_RANDOM_DELAY, mode), randomDelayMs.coerceIn(0L, 30_000L))
+        .putInt(modeKey(KEY_REPEATS, mode), repeatCount.coerceAtLeast(0))
         .commit()
 
-    fun randomDelayMs(context: Context): Long =
-        prefs(context).getLong(KEY_RANDOM_DELAY, 0L).coerceIn(0L, 30_000L)
+    fun intervalMs(context: Context, mode: AutomationMode = AutomationMode.SINGLE): Long =
+        prefs(context).getLong(modeKey(KEY_INTERVAL, mode), prefs(context).getLong(KEY_INTERVAL, 500L))
+            .coerceIn(60L, 60_000L)
+
+    fun repeatCount(context: Context, mode: AutomationMode = AutomationMode.SINGLE): Int =
+        prefs(context).getInt(modeKey(KEY_REPEATS, mode), prefs(context).getInt(KEY_REPEATS, 0))
+            .coerceAtLeast(0)
+
+    fun randomDelayMs(context: Context, mode: AutomationMode = AutomationMode.SINGLE): Long =
+        prefs(context).getLong(modeKey(KEY_RANDOM_DELAY, mode), prefs(context).getLong(KEY_RANDOM_DELAY, 0L))
+            .coerceIn(0L, 30_000L)
+
+    fun saveTaskProfile(context: Context, profile: RunTaskProfile): Boolean {
+        val array = JSONArray(prefs(context).getString(KEY_TASK_PROFILES, "[]") ?: "[]")
+        val kept = JSONArray()
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            if (!item.optString("name").equals(profile.name, ignoreCase = true)) kept.put(item)
+        }
+        kept.put(JSONObject().apply {
+            put("name", profile.name)
+            put("mode", profile.mode.name)
+            put("intervalMs", profile.intervalMs.coerceIn(60L, 60_000L))
+            put("randomDelayMs", profile.randomDelayMs.coerceIn(0L, 30_000L))
+            put("repeatCount", profile.repeatCount.coerceAtLeast(0))
+        })
+        return prefs(context).edit().putString(KEY_TASK_PROFILES, kept.toString()).commit()
+    }
+
+    fun taskProfiles(context: Context): List<RunTaskProfile> {
+        val array = runCatching {
+            JSONArray(prefs(context).getString(KEY_TASK_PROFILES, "[]") ?: "[]")
+        }.getOrNull() ?: return emptyList()
+        return buildList {
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                val name = item.optString("name").trim()
+                val mode = runCatching { AutomationMode.valueOf(item.optString("mode")) }.getOrNull()
+                if (name.isNotEmpty() && mode != null) add(
+                    RunTaskProfile(
+                        name, mode,
+                        item.optLong("intervalMs", 500L).coerceIn(60L, 60_000L),
+                        item.optLong("randomDelayMs", 0L).coerceIn(0L, 30_000L),
+                        item.optInt("repeatCount", 0).coerceAtLeast(0)
+                    )
+                )
+            }
+        }
+    }
+
+    fun applyTaskProfile(context: Context, profile: RunTaskProfile): Boolean {
+        saveMode(context, profile.mode)
+        return saveClickSettings(context, profile.mode, profile.intervalMs, profile.randomDelayMs, profile.repeatCount)
+    }
 
     fun mode(context: Context): AutomationMode = runCatching {
         AutomationMode.valueOf(prefs(context).getString(KEY_MODE, AutomationMode.SINGLE.name)!!)
