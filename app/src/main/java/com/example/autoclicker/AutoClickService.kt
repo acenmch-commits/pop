@@ -27,6 +27,8 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
+import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
@@ -356,9 +358,13 @@ class AutoClickService : AccessibilityService() {
             AutomationMode.IMAGE -> "图片识别点击设置"
             AutomationMode.FLOW -> "流程自动化设置"
         }
-        content.addView(panelText("Pop 控制面板", 18f, true))
-        content.addView(panelText(title, 13f, true))
-        content.addView(panelButton("← 返回选择模式") { showModeSelectionPanel() })
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(panelBackArrow { showModeSelectionPanel() })
+        header.addView(panelText(title, 15f, true))
+        content.addView(header)
 
         when (mode) {
             AutomationMode.SINGLE -> {
@@ -550,15 +556,21 @@ class AutoClickService : AccessibilityService() {
     private fun showFlowEditorPanel() {
         flowEditorNodes.clear()
         flowEditorNodes.addAll(FlowStore.loadCurrent(this))
+        FlowStore.saveCurrent(this, flowEditorNodes)
         renderFlowEditor()
     }
 
     private fun renderFlowEditor() {
         val content = settingsPanelContent ?: return
         content.removeAllViews()
-        content.addView(panelText("Pop 流程自动化", 18f, true))
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(panelBackArrow { persistFlowNodes(); showModeSelectionPanel() })
+        header.addView(panelText("流程自动化", 17f, true))
+        content.addView(header)
         content.addView(panelText("按顺序添加动作；IF 的跳转目标填写步骤编号，0 表示紧接下一步。循环开始与循环结束需成对放置。", 10f, false))
-        content.addView(panelButton("← 返回选择模式") { showModeSelectionPanel() })
         content.addView(panelText("流程步骤（" + flowEditorNodes.size + "）", 13f, true))
         flowEditorNodes.forEachIndexed { index, node ->
             val card = LinearLayout(this).apply {
@@ -566,13 +578,15 @@ class AutoClickService : AccessibilityService() {
                 setPadding(dp(8), dp(5), dp(8), dp(5))
                 background = rounded(Color.WHITE, 8)
             }
-            card.addView(panelText(node.label(index), 12f, true))
+            val targetName = AutomationStore.loadImageTargets(this).firstOrNull { it.id == node.targetId }?.name ?: node.targetId
+            card.addView(panelText(node.label(index, targetName), 12f, true))
             val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             controls.addView(panelButton("设置") { editFlowNode(index) }, LinearLayout.LayoutParams(0, -2, 1f))
             controls.addView(panelButton("↑") {
                 if (index > 0) {
                     val item = flowEditorNodes.removeAt(index)
                     flowEditorNodes.add(index - 1, item)
+                    persistFlowNodes()
                     renderFlowEditor()
                 }
             }, LinearLayout.LayoutParams(0, -2, 0.55f))
@@ -580,11 +594,13 @@ class AutoClickService : AccessibilityService() {
                 if (index < flowEditorNodes.lastIndex) {
                     val item = flowEditorNodes.removeAt(index)
                     flowEditorNodes.add(index + 1, item)
+                    persistFlowNodes()
                     renderFlowEditor()
                 }
             }, LinearLayout.LayoutParams(0, -2, 0.55f))
             controls.addView(panelButton("删除") {
                 flowEditorNodes.removeAt(index)
+                persistFlowNodes()
                 renderFlowEditor()
             }, LinearLayout.LayoutParams(0, -2, 0.8f))
             card.addView(controls)
@@ -592,8 +608,7 @@ class AutoClickService : AccessibilityService() {
         }
         content.addView(panelButton("＋ 添加流程步骤") { chooseFlowAction() })
         content.addView(panelButton("保存当前流程") {
-            if (flowEditorNodes.isEmpty()) Toast.makeText(this, "流程不能为空", Toast.LENGTH_SHORT).show()
-            else if (FlowStore.saveCurrent(this, flowEditorNodes)) Toast.makeText(this, "流程已保存", Toast.LENGTH_SHORT).show()
+            if (persistFlowNodes()) Toast.makeText(this, "流程已保存", Toast.LENGTH_SHORT).show()
             else Toast.makeText(this, "保存失败", Toast.LENGTH_SHORT).show()
         })
         val nameInput = panelInput("")
@@ -629,14 +644,26 @@ class AutoClickService : AccessibilityService() {
             if (running) {
                 stopAutomation()
                 Toast.makeText(this, "流程已停止", Toast.LENGTH_SHORT).show()
-            } else if (flowEditorNodes.isNotEmpty() && FlowStore.saveCurrent(this, flowEditorNodes)) {
+            } else if (flowEditorNodes.isNotEmpty() && persistFlowNodes()) {
                 AutomationStore.saveMode(this, AutomationMode.FLOW)
                 startAutomation()
                 if (running) removeSettingsPanel()
             } else Toast.makeText(this, "请先添加流程步骤", Toast.LENGTH_SHORT).show()
         })
-        content.addView(panelButton("关闭面板") { removeSettingsPanel() })
+        content.addView(panelButton("关闭面板") { persistFlowNodes(); removeSettingsPanel() })
         resizeSettingsPanel()
+    }
+
+    private fun persistFlowNodes(): Boolean = FlowStore.saveCurrent(this, flowEditorNodes)
+
+    private fun panelBackArrow(action: () -> Unit) = TextView(this).apply {
+        text = "‹"
+        textSize = 28f
+        gravity = Gravity.CENTER
+        setTextColor(Color.rgb(43, 53, 74))
+        setPadding(dp(2), 0, dp(12), 0)
+        setOnClickListener { action() }
+        contentDescription = "返回"
     }
 
     private fun chooseFlowAction() {
@@ -681,15 +708,13 @@ class AutoClickService : AccessibilityService() {
                 }
                 else -> FlowNode(action = action)
             }
-            flowEditorNodes.add(node)
-            renderFlowEditor()
-            editFlowNode(flowEditorNodes.lastIndex)
+            editFlowNode(-1, node)
         }.create()
         showOverlayDialog(dialog)
     }
 
-    private fun editFlowNode(index: Int) {
-        val old = flowEditorNodes.getOrNull(index) ?: return
+    private fun editFlowNode(index: Int, draft: FlowNode? = null) {
+        val old = draft ?: flowEditorNodes.getOrNull(index) ?: return
         val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(4)) }
         fun field(label: String, value: String, signed: Boolean = false): EditText {
             form.addView(panelText(label, 11f, false))
@@ -719,9 +744,16 @@ class AutoClickService : AccessibilityService() {
                 val targets = AutomationStore.loadImageTargets(this)
                 form.addView(panelText("选择识别目标", 11f, false))
                 targetSpinner = Spinner(this)
-                targetSpinner!!.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, targets.map { it.name })
+                targetSpinner!!.adapter = imageTargetAdapter(targets)
                 targetSpinner!!.setSelection(targets.indexOfFirst { it.id == old.targetId }.coerceAtLeast(0))
                 form.addView(targetSpinner)
+                var editDialog: AlertDialog? = null
+                form.addView(panelButton("＋ 新增识别图片（截图框选）") {
+                    editDialog?.dismiss()
+                    captureAndSelectTemplate(AutomationMode.FLOW) { saved ->
+                        if (saved != null) editFlowNode(index, old.copy(targetId = saved.id))
+                    }
+                })
                 threshold = field("识别阈值（0.50～0.99，越高越严格）", old.threshold.toString())
                 if (old.action == FlowAction.IMAGE_CLICK) {
                     offsetX = field("点击偏移 X（相对目标中心）", old.offsetX.toString(), true)
@@ -735,6 +767,7 @@ class AutoClickService : AccessibilityService() {
             FlowAction.LOOP_END, FlowAction.END -> form.addView(panelText("此步骤无需额外参数。", 12f, false))
         }
         val scroll = ScrollView(this).apply { addView(form) }
+        var editDialog: AlertDialog? = null
         val dialog = AlertDialog.Builder(this).setTitle(old.action.name).setView(scroll).setNegativeButton("取消", null)
             .setPositiveButton("保存") { _, _ ->
                 fun fv(input: EditText?, fallback: Float) = input?.text?.toString()?.toFloatOrNull() ?: fallback
@@ -742,7 +775,7 @@ class AutoClickService : AccessibilityService() {
                 fun lv(input: EditText?, fallback: Long) = input?.text?.toString()?.toLongOrNull() ?: fallback
                 val targets = AutomationStore.loadImageTargets(this)
                 val chosen = targetSpinner?.selectedItemPosition?.let { targets.getOrNull(it) }
-                flowEditorNodes[index] = old.copy(
+                val updated = old.copy(
                     x = fv(x, old.x), y = fv(y, old.y), x2 = fv(x2, old.x2), y2 = fv(y2, old.y2),
                     durationMs = lv(duration, old.durationMs).coerceIn(40L, 600_000L),
                     repeatCount = iv(repeats, old.repeatCount).coerceIn(1, 10_000),
@@ -753,14 +786,48 @@ class AutoClickService : AccessibilityService() {
                     trueStep = iv(trueStep, old.trueStep).coerceAtLeast(0),
                     falseStep = iv(falseStep, old.falseStep).coerceAtLeast(0)
                 )
+                if (index < 0) flowEditorNodes.add(updated)
+                else if (index < flowEditorNodes.size) flowEditorNodes[index] = updated
+                persistFlowNodes()
                 renderFlowEditor()
             }.create()
+        editDialog = dialog
         showOverlayDialog(dialog)
     }
 
     // AccessibilityService is not an Activity. Dialogs created from its context must
     // use the same overlay window type as the floating control, otherwise Android/OEM
     // window-token handling can tear down the service and remove every floating view.
+    private fun imageTargetAdapter(targets: List<ImageTarget>): ArrayAdapter<ImageTarget> =
+        object : ArrayAdapter<ImageTarget>(this, android.R.layout.simple_spinner_item, targets) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
+                imageTargetChoiceView(getItem(position)!!, parent, false)
+
+            override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View =
+                imageTargetChoiceView(getItem(position)!!, parent, true)
+        }
+
+    private fun imageTargetChoiceView(target: ImageTarget, parent: ViewGroup, dropdown: Boolean): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(5), dp(8), dp(5))
+        }
+        val preview = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            val size = if (dropdown) dp(52) else dp(40)
+            layoutParams = LinearLayout.LayoutParams(size, size).apply { marginEnd = dp(9) }
+            AutomationStore.loadImageTarget(this@AutoClickService, target)?.let { setImageBitmap(it) }
+        }
+        row.addView(preview)
+        row.addView(TextView(this).apply {
+            text = target.name
+            textSize = 13f
+            setTextColor(Color.rgb(43, 53, 74))
+        })
+        return row
+    }
+
     private fun showOverlayDialog(dialog: AlertDialog) {
         dialog.window?.setType(overlayType())
         dialog.show()
@@ -1498,7 +1565,10 @@ class AutoClickService : AccessibilityService() {
     private fun nextDelay(): Long =
         intervalMs + if (randomDelayMs > 0L) Random.nextLong(randomDelayMs + 1L) else 0L
 
-    private fun captureAndSelectTemplate() {
+    private fun captureAndSelectTemplate(
+        returnMode: AutomationMode = AutomationMode.IMAGE,
+        onTargetSaved: ((ImageTarget?) -> Unit)? = null
+    ) {
         if (Build.VERSION.SDK_INT < 30) {
             Toast.makeText(this, "图片识别需要 Android 11 或更高版本", Toast.LENGTH_LONG).show()
             return
@@ -1507,9 +1577,9 @@ class AutoClickService : AccessibilityService() {
             if (bitmap == null) {
                 restoreFloatingUiAfterCapture()
                 Toast.makeText(this, "截屏失败，请确认无障碍服务已开启", Toast.LENGTH_LONG).show()
-                reopenSettingsForMode(AutomationMode.IMAGE)
+                reopenSettingsForMode(returnMode)
             } else {
-                showCropOverlay(bitmap)
+                showCropOverlay(bitmap, returnMode, onTargetSaved)
             }
         }
     }
@@ -1587,7 +1657,11 @@ class AutoClickService : AccessibilityService() {
         }
     }
 
-    private fun showCropOverlay(bitmap: Bitmap) {
+    private fun showCropOverlay(
+        bitmap: Bitmap,
+        returnMode: AutomationMode = AutomationMode.IMAGE,
+        onTargetSaved: ((ImageTarget?) -> Unit)? = null
+    ) {
         removeCaptureOverlay()
         val root = FrameLayout(this)
         val cropView = CropSelectionView(this, bitmap) { left, top, width, height ->
@@ -1596,6 +1670,7 @@ class AutoClickService : AccessibilityService() {
             if (selected != null && selected.width >= 8 && selected.height >= 8) {
                 val saved = AutomationStore.addImageTarget(this, selected)
                 selected.recycle()
+                onTargetSaved?.invoke(saved)
                 Toast.makeText(
                     this,
                     if (saved != null) "已添加识别目标：" + saved.name else "模板保存失败",
@@ -1607,7 +1682,7 @@ class AutoClickService : AccessibilityService() {
             }
             bitmap.recycle()
             restoreFloatingUiAfterCapture()
-            reopenSettingsForMode(AutomationMode.IMAGE)
+            reopenSettingsForMode(returnMode)
         }
         root.addView(cropView, FrameLayout.LayoutParams(-1, -1))
         val header = LinearLayout(this).apply {
@@ -1621,7 +1696,7 @@ class AutoClickService : AccessibilityService() {
             removeCaptureOverlay()
             bitmap.recycle()
             restoreFloatingUiAfterCapture()
-            reopenSettingsForMode(AutomationMode.IMAGE)
+            reopenSettingsForMode(returnMode)
         })
         root.addView(header, FrameLayout.LayoutParams(-1, dp(48), Gravity.TOP))
         captureOverlay = root
@@ -1631,7 +1706,7 @@ class AutoClickService : AccessibilityService() {
                 bitmap.recycle()
                 restoreFloatingUiAfterCapture()
                 Toast.makeText(this, "无法显示截图选区", Toast.LENGTH_SHORT).show()
-                reopenSettingsForMode(AutomationMode.IMAGE)
+                reopenSettingsForMode(returnMode)
             }
     }
 
@@ -1773,6 +1848,9 @@ class AutoClickService : AccessibilityService() {
     }
 
     private fun removeSettingsPanel() {
+        if (AutomationStore.mode(this) == AutomationMode.FLOW && flowEditorNodes.isNotEmpty()) {
+            FlowStore.saveCurrent(this, flowEditorNodes)
+        }
         val panel = settingsPanel
         if (panel != null) runCatching { windowManager?.removeViewImmediate(panel) }
         settingsPanel = null
