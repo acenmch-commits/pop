@@ -71,6 +71,7 @@ class AutoClickService : AccessibilityService() {
     private var flowNodes: List<FlowNode> = emptyList()
     private var flowIndex = 0
     private var flowClickRemaining = 0
+    private var flowImageNoMatchUpSwipe = false
     private data class FlowLoopFrame(val startIndex: Int, val endIndex: Int, var remaining: Int)
     private val flowLoopStack = ArrayDeque<FlowLoopFrame>()
 
@@ -571,6 +572,12 @@ class AutoClickService : AccessibilityService() {
         header.addView(panelText("流程自动化", 17f, true))
         content.addView(header)
         content.addView(panelText("按顺序添加动作；IF 的跳转目标填写步骤编号，0 表示紧接下一步。循环开始与循环结束需成对放置。", 10f, false))
+        val flowSwipeEnabled = FlowStore.imageNoMatchUpSwipeEnabled(this)
+        content.addView(panelButton(if (flowSwipeEnabled) "流程：未识别到图像自动上滑：开启 ✓" else "流程：未识别到图像自动上滑：关闭") {
+            FlowStore.saveImageNoMatchUpSwipeEnabled(this, !flowSwipeEnabled)
+            renderFlowEditor()
+        })
+        content.addView(panelText("开启后，流程中的图片 IF 判定为“否”或图片识别点击未命中时，先执行一次上滑，再继续原分支/下一步。", 10f, false))
         content.addView(panelText("流程步骤（" + flowEditorNodes.size + "）", 13f, true))
         flowEditorNodes.forEachIndexed { index, node ->
             val card = LinearLayout(this).apply {
@@ -1020,6 +1027,7 @@ class AutoClickService : AccessibilityService() {
         randomDelayMs = AutomationStore.randomDelayMs(this, activeMode)
         repeatLimit = AutomationStore.repeatCount(this, activeMode)
         imageNoMatchUpSwipe = AutomationStore.imageNoMatchUpSwipeEnabled(this)
+        flowImageNoMatchUpSwipe = FlowStore.imageNoMatchUpSwipeEnabled(this)
         completedLoops = 0
         currentStep = 0
         imageCheckInFlight = false
@@ -1219,6 +1227,30 @@ class AutoClickService : AccessibilityService() {
         handler.postDelayed({ executeFlowNode(generation) }, delay)
     }
 
+    /**
+     * Apply an IF jump and discard loop frames that the destination leaves.
+     * Without this, jumping past a LOOP_END leaves a stale frame on the stack;
+     * later loops can then be mistaken for malformed loop structures.
+     */
+    private fun jumpFlowTo(destinationIndex: Int) {
+        while (flowLoopStack.isNotEmpty()) {
+            val frame = flowLoopStack.last()
+            if (destinationIndex in frame.startIndex..frame.endIndex) break
+            flowLoopStack.removeLast()
+        }
+        flowClickRemaining = 0
+        flowIndex = destinationIndex
+    }
+
+    private fun dispatchFlowNoMatchUpSwipe(generation: Int, onCompleted: () -> Unit) {
+        if (!isRunActive(generation)) return
+        val (screenWidth, screenHeight) = realScreenSize()
+        val x = screenWidth / 2f
+        val startY = (screenHeight * 0.72f).coerceIn(0f, (screenHeight - 1).coerceAtLeast(0).toFloat())
+        val endY = (screenHeight * 0.32f).coerceIn(0f, (screenHeight - 1).coerceAtLeast(0).toFloat())
+        dispatchFlowGesture(x, startY, x, endY, 420L, generation, onCompleted)
+    }
+
     private fun evaluateFlowImageNode(node: FlowNode, generation: Int) {
         if (!isRunActive(generation)) return
         val target = activeImageTargets.firstOrNull { it.first.id == node.targetId }
@@ -1249,9 +1281,18 @@ class AutoClickService : AccessibilityService() {
                 handler.post {
                     if (!isRunActive(generation)) return@post
                     if (node.action == FlowAction.IMAGE_IF) {
-                        val destination = if (match != null) node.trueStep else node.falseStep
-                        flowIndex = if (destination <= 0) flowIndex + 1 else destination - 1
-                        handler.postDelayed({ executeFlowNode(generation) }, nextDelay())
+                        val matched = match != null
+                        val destination = if (matched) node.trueStep else node.falseStep
+                        val nextIndex = if (destination <= 0) flowIndex + 1 else destination - 1
+                        val continueBranch = {
+                            jumpFlowTo(nextIndex)
+                            handler.postDelayed({ executeFlowNode(generation) }, nextDelay())
+                        }
+                        if (!matched && flowImageNoMatchUpSwipe) {
+                            dispatchFlowNoMatchUpSwipe(generation, continueBranch)
+                        } else {
+                            continueBranch()
+                        }
                     } else if (match != null) {
                         val (screenWidth, screenHeight) = realScreenSize()
                         val clickX = (match.x + node.offsetX).coerceIn(0f, (screenWidth - 1).coerceAtLeast(0).toFloat())
@@ -1261,8 +1302,15 @@ class AutoClickService : AccessibilityService() {
                             handler.postDelayed({ executeFlowNode(generation) }, nextDelay())
                         }
                     } else {
-                        flowIndex++
-                        handler.postDelayed({ executeFlowNode(generation) }, nextDelay())
+                        val continueNext = {
+                            flowIndex++
+                            handler.postDelayed({ executeFlowNode(generation) }, nextDelay())
+                        }
+                        if (flowImageNoMatchUpSwipe) {
+                            dispatchFlowNoMatchUpSwipe(generation, continueNext)
+                        } else {
+                            continueNext()
+                        }
                     }
                 }
             }
