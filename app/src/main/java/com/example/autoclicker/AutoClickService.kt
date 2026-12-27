@@ -608,17 +608,16 @@ class AutoClickService : AccessibilityService() {
             content.addView(card)
         }
         content.addView(panelButton("＋ 添加流程步骤") { chooseFlowAction() })
-        content.addView(panelButton("保存当前流程") {
-            if (persistFlowNodes()) Toast.makeText(this, "流程已保存", Toast.LENGTH_SHORT).show()
-            else Toast.makeText(this, "保存失败", Toast.LENGTH_SHORT).show()
-        })
+        content.addView(panelButton("＋ 新增任务") { confirmCreateNewFlowTask() })
         val nameInput = panelInput("")
         nameInput.hint = "输入流程任务名称"
+        nameInput.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         content.addView(nameInput)
         content.addView(panelButton("保存为命名任务") {
             val name = nameInput.text.toString().trim()
             if (name.isBlank()) Toast.makeText(this, "请先输入流程名称", Toast.LENGTH_SHORT).show()
             else if (FlowStore.saveCurrent(this, flowEditorNodes) && FlowStore.saveProfile(this, name, flowEditorNodes)) {
+                FlowStore.setActiveProfileName(this, name)
                 Toast.makeText(this, "流程任务已保存：" + name, Toast.LENGTH_SHORT).show()
                 renderFlowEditor()
             } else Toast.makeText(this, "流程保存失败，请检查步骤", Toast.LENGTH_SHORT).show()
@@ -630,6 +629,7 @@ class AutoClickService : AccessibilityService() {
                 flowEditorNodes.clear()
                 flowEditorNodes.addAll(nodes)
                 FlowStore.saveCurrent(this, nodes)
+                FlowStore.setActiveProfileName(this, name)
                 renderFlowEditor()
                 Toast.makeText(this, "已载入流程：" + name, Toast.LENGTH_SHORT).show()
             }, LinearLayout.LayoutParams(0, -2, 1f))
@@ -653,6 +653,68 @@ class AutoClickService : AccessibilityService() {
         })
         content.addView(panelButton("关闭面板") { persistFlowNodes(); removeSettingsPanel() })
         resizeSettingsPanel()
+    }
+
+
+    private fun confirmCreateNewFlowTask() {
+        if (flowEditorNodes.isEmpty()) {
+            FlowStore.saveCurrent(this, emptyList())
+            FlowStore.setActiveProfileName(this, "")
+            renderFlowEditor()
+            return
+        }
+        val activeName = FlowStore.activeProfileName(this)
+        val title = if (activeName.isBlank()) "当前流程尚未命名保存" else "当前任务可能有未保存的修改"
+        val message = if (activeName.isBlank()) {
+            "是否先保存当前流程，再新增任务？"
+        } else {
+            "是否先将当前修改保存到“$activeName”，再新增任务？"
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(message)
+            .setPositiveButton("保存后新增") { _, _ ->
+                val input = panelInput(activeName).apply {
+                    hint = "输入流程任务名称"
+                    inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                }
+                val nameBox = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(20), dp(8), dp(20), dp(4))
+                    addView(panelText("任务名称", 12f, false))
+                    addView(input)
+                }
+                val saveDialog = AlertDialog.Builder(this)
+                    .setTitle("保存当前流程")
+                    .setView(nameBox)
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("保存并新增") { _, _ ->
+                        val name = input.text.toString().trim()
+                        if (name.isBlank()) {
+                            Toast.makeText(this, "任务名称不能为空", Toast.LENGTH_SHORT).show()
+                        } else if (FlowStore.saveCurrent(this, flowEditorNodes) &&
+                            FlowStore.saveProfile(this, name, flowEditorNodes)) {
+                            flowEditorNodes.clear()
+                            FlowStore.saveCurrent(this, emptyList())
+                            FlowStore.setActiveProfileName(this, "")
+                            renderFlowEditor()
+                            Toast.makeText(this, "已保存“$name”，并创建新任务", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(this, "保存失败，请重试", Toast.LENGTH_SHORT).show()
+                        }
+                    }.create()
+                showOverlayDialog(saveDialog)
+            }
+            .setNegativeButton("不保存，直接新增") { _, _ ->
+                flowEditorNodes.clear()
+                FlowStore.saveCurrent(this, emptyList())
+                FlowStore.setActiveProfileName(this, "")
+                renderFlowEditor()
+                Toast.makeText(this, "已创建新任务", Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton("取消", null)
+            .create()
+        showOverlayDialog(dialog)
     }
 
     private fun persistFlowNodes(): Boolean = FlowStore.saveCurrent(this, flowEditorNodes)
