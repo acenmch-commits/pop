@@ -209,7 +209,7 @@ object AutomationStore {
         saveImageNoMatchUpSwipeEnabled(context, profile.imageNoMatchUpSwipe)
         if (profile.singleX >= 0f && profile.singleY >= 0f) saveSinglePoint(context, profile.singleX, profile.singleY)
         saveSteps(context, profile.steps)
-        if (profile.imageTargets.isNotEmpty()) saveImageTargets(context, profile.imageTargets)
+        saveImageTargets(context, profile.imageTargets)
         return settingsSaved
     }
 
