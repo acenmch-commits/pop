@@ -461,7 +461,7 @@ class AutoClickService : AccessibilityService() {
             "保存后立即应用到后续动作。随机延迟只改变等待时间，不代表或保证绕过平台检测。",
             10f, false
         ))
-        content.addView(panelText("已保存任务（仅保存模式、间隔、随机延迟和次数）", 10f, false))
+        content.addView(panelText("已保存任务（包含模式设置、点位、动作序列和识别目标点击偏移）", 10f, false))
         val taskNameInput = panelInput("")
         taskNameInput.hint = "输入任务名称"
         content.addView(taskNameInput)
@@ -474,7 +474,11 @@ class AutoClickService : AccessibilityService() {
                     this,
                     RunTaskProfile(
                         taskName, mode, intervalMs, randomDelayMs, repeatLimit,
-                        AutomationStore.imageNoMatchUpSwipeEnabled(this)
+                        AutomationStore.imageNoMatchUpSwipeEnabled(this),
+                        AutomationStore.singlePoint(this).first,
+                        AutomationStore.singlePoint(this).second,
+                        AutomationStore.loadSteps(this),
+                        AutomationStore.loadImageTargets(this)
                     )
                 )
                 Toast.makeText(this, if (saved) "任务已保存" else "任务保存失败", Toast.LENGTH_SHORT).show()
@@ -482,16 +486,31 @@ class AutoClickService : AccessibilityService() {
             }
         })
         AutomationStore.taskProfiles(this).forEach { profile ->
-            content.addView(panelButton("切换任务：" + profile.name + "（" + modeLabel(profile.mode) + "）") {
+            val taskRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            taskRow.addView(panelButton("载入：" + profile.name + "（" + modeLabel(profile.mode) + "）") {
                 if (running) {
                     Toast.makeText(this, "请先停止当前任务再切换", Toast.LENGTH_SHORT).show()
                 } else if (AutomationStore.applyTaskProfile(this, profile)) {
                     showModeSettingsPanel(profile.mode)
-                    Toast.makeText(this, "已切换到任务：" + profile.name, Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "已载入任务：" + profile.name, Toast.LENGTH_SHORT).show()
                 } else {
                     Toast.makeText(this, "任务切换失败", Toast.LENGTH_SHORT).show()
                 }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            taskRow.addView(panelButton("删除") {
+                if (running) {
+                    Toast.makeText(this, "请先停止当前任务再删除", Toast.LENGTH_SHORT).show()
+                } else if (AutomationStore.deleteTaskProfile(this, profile.name)) {
+                    Toast.makeText(this, "已删除任务：" + profile.name, Toast.LENGTH_SHORT).show()
+                    showModeSettingsPanel(mode)
+                } else {
+                    Toast.makeText(this, "删除失败", Toast.LENGTH_SHORT).show()
+                }
             })
+            content.addView(taskRow)
         }
 
         content.addView(panelButton("保存设置") {
