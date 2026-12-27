@@ -1284,9 +1284,10 @@ class AutoClickService : AccessibilityService() {
                         val matched = match != null
                         val destination = if (matched) node.trueStep else node.falseStep
                         val nextIndex = if (destination <= 0) flowIndex + 1 else destination - 1
-                        val continueBranch = {
+                        val continueBranch: () -> Unit = {
                             jumpFlowTo(nextIndex)
                             handler.postDelayed({ executeFlowNode(generation) }, nextDelay())
+                            Unit
                         }
                         if (!matched && flowImageNoMatchUpSwipe) {
                             dispatchFlowNoMatchUpSwipe(generation, continueBranch)
@@ -1302,9 +1303,10 @@ class AutoClickService : AccessibilityService() {
                             handler.postDelayed({ executeFlowNode(generation) }, nextDelay())
                         }
                     } else {
-                        val continueNext = {
+                        val continueNext: () -> Unit = {
                             flowIndex++
                             handler.postDelayed({ executeFlowNode(generation) }, nextDelay())
+                            Unit
                         }
                         if (flowImageNoMatchUpSwipe) {
                             dispatchFlowNoMatchUpSwipe(generation, continueNext)
