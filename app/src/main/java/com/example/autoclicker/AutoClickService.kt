@@ -69,6 +69,7 @@ class AutoClickService : AccessibilityService() {
     private var floatingControlLeft = 0
     private var pointMarkerView: TextView? = null
     private var pointMarkerParams: WindowManager.LayoutParams? = null
+    private var clickIndicatorView: TextView? = null
     private var singlePointCoordinatesLabel: TextView? = null
     private var pointMarkerVisibilityBeforeCapture = View.VISIBLE
     private var settingsPanel: View? = null
@@ -338,6 +339,41 @@ class AutoClickService : AccessibilityService() {
         content.addView(panelText(title, 13f, true))
         content.addView(panelButton("← 返回选择模式") { showModeSelectionPanel() })
 
+        content.addView(panelText("已保存任务（仅保存模式、间隔、随机延迟和次数）", 10f, false))
+        val taskNameInput = panelInput("")
+        taskNameInput.hint = "输入任务名称"
+        content.addView(taskNameInput)
+        content.addView(panelButton("保存当前任务") {
+            val taskName = taskNameInput.text.toString().trim()
+            if (taskName.isBlank()) {
+                Toast.makeText(this, "请先输入任务名称", Toast.LENGTH_SHORT).show()
+            } else {
+                val saved = AutomationStore.saveTaskProfile(
+                    this,
+                    RunTaskProfile(
+                        taskName, mode,
+                        AutomationStore.intervalMs(this, mode),
+                        AutomationStore.randomDelayMs(this, mode),
+                        AutomationStore.repeatCount(this, mode)
+                    )
+                )
+                Toast.makeText(this, if (saved) "任务已保存" else "任务保存失败", Toast.LENGTH_SHORT).show()
+                showModeSettingsPanel(mode)
+            }
+        })
+        AutomationStore.taskProfiles(this).forEach { profile ->
+            content.addView(panelButton("切换任务：" + profile.name + "（" + modeLabel(profile.mode) + "）") {
+                if (running) {
+                    Toast.makeText(this, "请先停止当前任务再切换", Toast.LENGTH_SHORT).show()
+                } else if (AutomationStore.applyTaskProfile(this, profile)) {
+                    showModeSettingsPanel(profile.mode)
+                    Toast.makeText(this, "已切换到任务：" + profile.name, Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this, "任务切换失败", Toast.LENGTH_SHORT).show()
+                }
+            })
+        }
+
         when (mode) {
             AutomationMode.SINGLE -> {
                 val point = ensureDefaultSinglePoint()
@@ -447,20 +483,20 @@ class AutoClickService : AccessibilityService() {
         }
 
         content.addView(panelText("基础点击间隔（毫秒，最小 60）", 11f, false))
-        val intervalInput = panelInput(AutomationStore.intervalMs(this).toString())
+        val intervalInput = panelInput(AutomationStore.intervalMs(this, mode).toString())
         content.addView(intervalInput)
         content.addView(panelText("随机额外延迟上限（毫秒，0 = 关闭）", 11f, false))
-        val jitterInput = panelInput(AutomationStore.randomDelayMs(this).toString())
+        val jitterInput = panelInput(AutomationStore.randomDelayMs(this, mode).toString())
         content.addView(jitterInput)
         content.addView(panelText("执行次数（0 = 无限；顺序模式按完整动作序列计次）", 11f, false))
-        val countInput = panelInput(AutomationStore.repeatCount(this).toString())
+        val countInput = panelInput(AutomationStore.repeatCount(this, mode).toString())
         content.addView(countInput)
         content.addView(panelText(
             "保存后立即应用到后续动作。随机延迟只改变等待时间，不代表或保证绕过平台检测。",
             10f, false
         ))
         content.addView(panelButton("保存设置") {
-            savePanelSettings(intervalInput, jitterInput, countInput)
+            savePanelSettings(mode, intervalInput, jitterInput, countInput)
         })
         content.addView(panelButton(if (running) "■ 停止任务" else "▶ 保存并开始") {
             if (savePanelSettings(intervalInput, jitterInput, countInput)) {
@@ -477,10 +513,17 @@ class AutoClickService : AccessibilityService() {
         showModeSettingsPanel(mode)
     }
 
+    private fun modeLabel(mode: AutomationMode): String = when (mode) {
+        AutomationMode.SINGLE -> "单点"
+        AutomationMode.SEQUENCE -> "顺序"
+        AutomationMode.IMAGE -> "识别"
+    }
+
     private fun modeMark(mode: AutomationMode): String =
         if (AutomationStore.mode(this) == mode) "  ✓" else ""
 
     private fun savePanelSettings(
+        mode: AutomationMode,
         intervalInput: EditText,
         jitterInput: EditText,
         countInput: EditText
@@ -493,7 +536,7 @@ class AutoClickService : AccessibilityService() {
             Toast.makeText(this, "间隔至少 60 毫秒；随机延迟和次数不能为负数", Toast.LENGTH_LONG).show()
             return false
         }
-        if (!AutomationStore.saveClickSettings(this, interval, jitter, count)) {
+        if (!AutomationStore.saveClickSettings(this, mode, interval, jitter, count)) {
             Toast.makeText(this, "设置保存失败，请重试", Toast.LENGTH_LONG).show()
             return false
         }
@@ -514,7 +557,7 @@ class AutoClickService : AccessibilityService() {
     }
 
     private fun updatePointMarker() {
-        if (!Settings.canDrawOverlays(this) || !AutomationStore.showPointMarker(this)) {
+        if (!Settings.canDrawOverlays(this) || AutomationStore.mode(this) != AutomationMode.SINGLE || !AutomationStore.showPointMarker(this)) {
             removePointMarker()
             return
         }
@@ -649,9 +692,9 @@ class AutoClickService : AccessibilityService() {
         runGeneration += 1
         val generation = runGeneration
         activeMode = AutomationStore.mode(this)
-        intervalMs = AutomationStore.intervalMs(this)
-        randomDelayMs = AutomationStore.randomDelayMs(this)
-        repeatLimit = AutomationStore.repeatCount(this)
+        intervalMs = AutomationStore.intervalMs(this, activeMode)
+        randomDelayMs = AutomationStore.randomDelayMs(this, activeMode)
+        repeatLimit = AutomationStore.repeatCount(this, activeMode)
         imageNoMatchUpSwipe = AutomationStore.imageNoMatchUpSwipeEnabled(this)
         completedLoops = 0
         currentStep = 0
@@ -699,6 +742,8 @@ class AutoClickService : AccessibilityService() {
         running = true
         updateFloatingControl()
         if (activeMode == AutomationMode.IMAGE) {
+            removePointMarker()
+            hideFloatingUiForCapture()
             scheduleImageCheck(0L, generation)
         } else {
             executeCurrentStep(generation)
@@ -720,6 +765,8 @@ class AutoClickService : AccessibilityService() {
         imageCheckGeneration = -1
         handler.removeCallbacksAndMessages(null)
         restoreFloatingUiAfterCapture()
+        hideClickPositionIndicator()
+        updatePointMarker()
         updateFloatingControl()
     }
 
@@ -868,6 +915,7 @@ class AutoClickService : AccessibilityService() {
             moveTo(clickX, clickY)
             lineTo(clickX, clickY)
         }
+        showClickPositionIndicator(clickX, clickY)
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0L, 60L))
             .build()
@@ -908,6 +956,47 @@ class AutoClickService : AccessibilityService() {
                 generation
             )
         }
+    }
+
+    private fun showClickPositionIndicator(x: Float, y: Float) {
+        if (!Settings.canDrawOverlays(this)) return
+        hideClickPositionIndicator()
+        val view = TextView(this).apply {
+            text = "＋"
+            textSize = 22f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.argb(210, 20, 150, 90))
+                setStroke(dp(2), Color.WHITE)
+            }
+            elevation = dp(8).toFloat()
+            isClickable = false
+            isFocusable = false
+        }
+        val params = WindowManager.LayoutParams(
+            dp(34), dp(34), overlayType(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = (x - dp(17)).toInt().coerceAtLeast(0)
+            y = (y - dp(17)).toInt().coerceAtLeast(0)
+        }
+        clickIndicatorView = view
+        runCatching { windowManager?.addView(view, params) }.onFailure {
+            clickIndicatorView = null
+        }
+        handler.postDelayed({ hideClickPositionIndicator() }, 420L)
+    }
+
+    private fun hideClickPositionIndicator() {
+        val view = clickIndicatorView ?: return
+        clickIndicatorView = null
+        runCatching { windowManager?.removeViewImmediate(view) }
     }
 
     private fun dispatchNoMatchUpSwipe(generation: Int) {
@@ -975,7 +1064,9 @@ class AutoClickService : AccessibilityService() {
         hideFloatingUiForCapture()
         handler.postDelayed({
             captureScreenshot { bitmap ->
-                if (restoreAfterCapture && (generation == null || isRunActive(generation))) {
+                val keepHiddenForImageRun = running && activeMode == AutomationMode.IMAGE
+                if (restoreAfterCapture && !keepHiddenForImageRun &&
+                    (generation == null || isRunActive(generation))) {
                     restoreFloatingUiAfterCapture()
                 }
                 onCaptured(bitmap)
