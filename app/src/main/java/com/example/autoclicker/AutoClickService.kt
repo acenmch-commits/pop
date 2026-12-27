@@ -1,5 +1,6 @@
 package com.example.autoclicker
 
+import android.app.AlertDialog
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Context
@@ -22,17 +23,20 @@ import android.view.View
 import android.view.WindowManager
 import android.util.DisplayMetrics
 import android.view.accessibility.AccessibilityEvent
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Spinner
 import android.widget.TextView
 import android.text.InputType
 import android.widget.Toast
 import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.random.Random
+import java.util.UUID
 
 class AutoClickService : AccessibilityService() {
     companion object {
@@ -61,6 +65,12 @@ class AutoClickService : AccessibilityService() {
     private var consecutiveGestureCancellations = 0
     private var consecutiveCaptureFailures = 0
     private var runGeneration = 0
+    private val flowEditorNodes = mutableListOf<FlowNode>()
+    private var flowNodes: List<FlowNode> = emptyList()
+    private var flowIndex = 0
+    private var flowClickRemaining = 0
+    private data class FlowLoopFrame(val startIndex: Int, val endIndex: Int, var remaining: Int)
+    private val flowLoopStack = ArrayDeque<FlowLoopFrame>()
 
     private var windowManager: WindowManager? = null
     private var floatingRoot: LinearLayout? = null
@@ -321,11 +331,20 @@ class AutoClickService : AccessibilityService() {
         content.addView(panelButton("图片区域识别点击" + modeMark(AutomationMode.IMAGE)) {
             showModeSettingsPanel(AutomationMode.IMAGE)
         })
+        content.addView(panelButton("流程自动化（IF / 循环）" + modeMark(AutomationMode.FLOW)) {
+            showModeSettingsPanel(AutomationMode.FLOW)
+        })
         content.addView(panelButton("关闭面板") { removeSettingsPanel() })
         resizeSettingsPanel()
     }
 
     private fun showModeSettingsPanel(mode: AutomationMode) {
+        if (mode == AutomationMode.FLOW) {
+            AutomationStore.saveMode(this, mode)
+            updatePointMarker()
+            showFlowEditorPanel()
+            return
+        }
         AutomationStore.saveMode(this, mode)
         updatePointMarker()
         val content = settingsPanelContent ?: return
@@ -335,6 +354,7 @@ class AutoClickService : AccessibilityService() {
             AutomationMode.SINGLE -> "单点连续点击设置"
             AutomationMode.SEQUENCE -> "固定点位顺序点击设置"
             AutomationMode.IMAGE -> "图片识别点击设置"
+            AutomationMode.FLOW -> "流程自动化设置"
         }
         content.addView(panelText("Pop 控制面板", 18f, true))
         content.addView(panelText(title, 13f, true))
@@ -446,6 +466,7 @@ class AutoClickService : AccessibilityService() {
                     ))
                 }
             }
+            AutomationMode.FLOW -> Unit
         }
 
         content.addView(panelText("基础点击间隔（毫秒，最小 60）", 11f, false))
@@ -526,6 +547,215 @@ class AutoClickService : AccessibilityService() {
         resizeSettingsPanel()
     }
 
+    private fun showFlowEditorPanel() {
+        flowEditorNodes.clear()
+        flowEditorNodes.addAll(FlowStore.loadCurrent(this))
+        renderFlowEditor()
+    }
+
+    private fun renderFlowEditor() {
+        val content = settingsPanelContent ?: return
+        content.removeAllViews()
+        content.addView(panelText("Pop 流程自动化", 18f, true))
+        content.addView(panelText("按顺序添加动作；IF 的跳转目标填写步骤编号，0 表示紧接下一步。循环开始与循环结束需成对放置。", 10f, false))
+        content.addView(panelButton("← 返回选择模式") { showModeSelectionPanel() })
+        content.addView(panelText("流程步骤（" + flowEditorNodes.size + "）", 13f, true))
+        flowEditorNodes.forEachIndexed { index, node ->
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(8), dp(5), dp(8), dp(5))
+                background = rounded(Color.WHITE, 8)
+            }
+            card.addView(panelText(node.label(index), 12f, true))
+            val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            controls.addView(panelButton("设置") { editFlowNode(index) }, LinearLayout.LayoutParams(0, -2, 1f))
+            controls.addView(panelButton("↑") {
+                if (index > 0) {
+                    val item = flowEditorNodes.removeAt(index)
+                    flowEditorNodes.add(index - 1, item)
+                    renderFlowEditor()
+                }
+            }, LinearLayout.LayoutParams(0, -2, 0.55f))
+            controls.addView(panelButton("↓") {
+                if (index < flowEditorNodes.lastIndex) {
+                    val item = flowEditorNodes.removeAt(index)
+                    flowEditorNodes.add(index + 1, item)
+                    renderFlowEditor()
+                }
+            }, LinearLayout.LayoutParams(0, -2, 0.55f))
+            controls.addView(panelButton("删除") {
+                flowEditorNodes.removeAt(index)
+                renderFlowEditor()
+            }, LinearLayout.LayoutParams(0, -2, 0.8f))
+            card.addView(controls)
+            content.addView(card)
+        }
+        content.addView(panelButton("＋ 添加流程步骤") { chooseFlowAction() })
+        content.addView(panelButton("保存当前流程") {
+            if (flowEditorNodes.isEmpty()) Toast.makeText(this, "流程不能为空", Toast.LENGTH_SHORT).show()
+            else if (FlowStore.saveCurrent(this, flowEditorNodes)) Toast.makeText(this, "流程已保存", Toast.LENGTH_SHORT).show()
+            else Toast.makeText(this, "保存失败", Toast.LENGTH_SHORT).show()
+        })
+        val nameInput = panelInput("")
+        nameInput.hint = "输入流程任务名称"
+        content.addView(nameInput)
+        content.addView(panelButton("保存为命名任务") {
+            val name = nameInput.text.toString().trim()
+            if (name.isBlank()) Toast.makeText(this, "请先输入流程名称", Toast.LENGTH_SHORT).show()
+            else if (FlowStore.saveCurrent(this, flowEditorNodes) && FlowStore.saveProfile(this, name, flowEditorNodes)) {
+                Toast.makeText(this, "流程任务已保存：" + name, Toast.LENGTH_SHORT).show()
+                renderFlowEditor()
+            } else Toast.makeText(this, "流程保存失败，请检查步骤", Toast.LENGTH_SHORT).show()
+        })
+        content.addView(panelText("已保存的流程任务", 12f, true))
+        FlowStore.profiles(this).forEach { (name, nodes) ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            row.addView(panelButton("载入：" + name + "（" + nodes.size + "步）") {
+                flowEditorNodes.clear()
+                flowEditorNodes.addAll(nodes)
+                FlowStore.saveCurrent(this, nodes)
+                renderFlowEditor()
+                Toast.makeText(this, "已载入流程：" + name, Toast.LENGTH_SHORT).show()
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(panelButton("删除") {
+                if (FlowStore.deleteProfile(this, name)) {
+                    Toast.makeText(this, "已删除：" + name, Toast.LENGTH_SHORT).show()
+                    renderFlowEditor()
+                }
+            })
+            content.addView(row)
+        }
+        content.addView(panelButton(if (running) "■ 停止流程" else "▶ 保存并运行流程") {
+            if (running) {
+                stopAutomation()
+                Toast.makeText(this, "流程已停止", Toast.LENGTH_SHORT).show()
+            } else if (flowEditorNodes.isNotEmpty() && FlowStore.saveCurrent(this, flowEditorNodes)) {
+                AutomationStore.saveMode(this, AutomationMode.FLOW)
+                startAutomation()
+                if (running) removeSettingsPanel()
+            } else Toast.makeText(this, "请先添加流程步骤", Toast.LENGTH_SHORT).show()
+        })
+        content.addView(panelButton("关闭面板") { removeSettingsPanel() })
+        resizeSettingsPanel()
+    }
+
+    private fun chooseFlowAction() {
+        val labels = arrayOf("固定位置点击", "滑动", "等待", "图片识别后点击", "IF 图片识别判断", "循环开始", "循环结束", "结束流程")
+        AlertDialog.Builder(this).setTitle("添加流程步骤").setItems(labels) { _, which ->
+            val action = when (which) {
+                0 -> FlowAction.CLICK
+                1 -> FlowAction.SWIPE
+                2 -> FlowAction.WAIT
+                3 -> FlowAction.IMAGE_CLICK
+                4 -> FlowAction.IMAGE_IF
+                5 -> FlowAction.LOOP_START
+                6 -> FlowAction.LOOP_END
+                else -> FlowAction.END
+            }
+            if ((action == FlowAction.IMAGE_CLICK || action == FlowAction.IMAGE_IF) && AutomationStore.loadImageTargets(this).isEmpty()) {
+                Toast.makeText(this, "请先在图片识别模式添加识别目标", Toast.LENGTH_LONG).show()
+                return@setItems
+            }
+            val node = when (action) {
+                FlowAction.CLICK -> {
+                    val (w, h) = realScreenSize()
+                    FlowNode(action = action, x = w / 2f, y = h / 2f, repeatCount = 1)
+                }
+                FlowAction.SWIPE -> {
+                    val (w, h) = realScreenSize()
+                    FlowNode(action = action, x = w / 2f, y = h * 0.72f, x2 = w / 2f, y2 = h * 0.32f)
+                }
+                FlowAction.WAIT -> FlowNode(action = action, durationMs = 1000L)
+                FlowAction.IMAGE_CLICK, FlowAction.IMAGE_IF -> FlowNode(action = action, targetId = AutomationStore.loadImageTargets(this).first().id)
+                FlowAction.LOOP_START -> FlowNode(action = action, loopId = UUID.randomUUID().toString())
+                FlowAction.LOOP_END -> {
+                    val open = flowEditorNodes.lastOrNull { start ->
+                        start.action == FlowAction.LOOP_START &&
+                            flowEditorNodes.none { n -> n.action == FlowAction.LOOP_END && n.loopId == start.loopId }
+                    }
+                    if (open == null) {
+                        Toast.makeText(this, "请先添加循环开始", Toast.LENGTH_SHORT).show()
+                        return@setItems
+                    }
+                    FlowNode(action = action, loopId = open.loopId)
+                }
+                else -> FlowNode(action = action)
+            }
+            flowEditorNodes.add(node)
+            renderFlowEditor()
+            editFlowNode(flowEditorNodes.lastIndex)
+        }.show()
+    }
+
+    private fun editFlowNode(index: Int) {
+        val old = flowEditorNodes.getOrNull(index) ?: return
+        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(4)) }
+        fun field(label: String, value: String, signed: Boolean = false): EditText {
+            form.addView(panelText(label, 11f, false))
+            val input = panelInput(value)
+            if (signed) input.inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            form.addView(input)
+            return input
+        }
+        var x: EditText? = null; var y: EditText? = null; var x2: EditText? = null; var y2: EditText? = null
+        var duration: EditText? = null; var repeats: EditText? = null; var threshold: EditText? = null
+        var offsetX: EditText? = null; var offsetY: EditText? = null; var trueStep: EditText? = null; var falseStep: EditText? = null
+        var targetSpinner: Spinner? = null
+        when (old.action) {
+            FlowAction.CLICK -> {
+                x = field("点击 X 坐标", old.x.toInt().toString(), true)
+                y = field("点击 Y 坐标", old.y.toInt().toString(), true)
+                repeats = field("连续点击次数", old.repeatCount.toString())
+                duration = field("单次按压时长（毫秒）", old.durationMs.toString())
+            }
+            FlowAction.SWIPE -> {
+                x = field("起点 X", old.x.toInt().toString(), true); y = field("起点 Y", old.y.toInt().toString(), true)
+                x2 = field("终点 X", old.x2.toInt().toString(), true); y2 = field("终点 Y", old.y2.toInt().toString(), true)
+                duration = field("滑动时长（毫秒）", old.durationMs.toString())
+            }
+            FlowAction.WAIT -> duration = field("等待时长（毫秒）", old.durationMs.toString())
+            FlowAction.IMAGE_CLICK, FlowAction.IMAGE_IF -> {
+                val targets = AutomationStore.loadImageTargets(this)
+                form.addView(panelText("选择识别目标", 11f, false))
+                targetSpinner = Spinner(this)
+                targetSpinner!!.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, targets.map { it.name })
+                targetSpinner!!.setSelection(targets.indexOfFirst { it.id == old.targetId }.coerceAtLeast(0))
+                form.addView(targetSpinner)
+                threshold = field("识别阈值（0.50～0.99，越高越严格）", old.threshold.toString())
+                if (old.action == FlowAction.IMAGE_CLICK) {
+                    offsetX = field("点击偏移 X（相对目标中心）", old.offsetX.toString(), true)
+                    offsetY = field("点击偏移 Y（相对目标中心）", old.offsetY.toString(), true)
+                } else {
+                    trueStep = field("识别到时跳转步骤（0 = 下一步）", old.trueStep.toString())
+                    falseStep = field("未识别到时跳转步骤（0 = 下一步）", old.falseStep.toString())
+                }
+            }
+            FlowAction.LOOP_START -> repeats = field("循环次数（1～10000）", old.repeatCount.toString())
+            FlowAction.LOOP_END, FlowAction.END -> form.addView(panelText("此步骤无需额外参数。", 12f, false))
+        }
+        val scroll = ScrollView(this).apply { addView(form) }
+        AlertDialog.Builder(this).setTitle(old.action.name).setView(scroll).setNegativeButton("取消", null)
+            .setPositiveButton("保存") { _, _ ->
+                fun fv(input: EditText?, fallback: Float) = input?.text?.toString()?.toFloatOrNull() ?: fallback
+                fun iv(input: EditText?, fallback: Int) = input?.text?.toString()?.toIntOrNull() ?: fallback
+                fun lv(input: EditText?, fallback: Long) = input?.text?.toString()?.toLongOrNull() ?: fallback
+                val targets = AutomationStore.loadImageTargets(this)
+                val chosen = targetSpinner?.selectedItemPosition?.let { targets.getOrNull(it) }
+                flowEditorNodes[index] = old.copy(
+                    x = fv(x, old.x), y = fv(y, old.y), x2 = fv(x2, old.x2), y2 = fv(y2, old.y2),
+                    durationMs = lv(duration, old.durationMs).coerceIn(40L, 600_000L),
+                    repeatCount = iv(repeats, old.repeatCount).coerceIn(1, 10_000),
+                    threshold = fv(threshold, old.threshold).coerceIn(0.5f, 0.99f),
+                    targetId = chosen?.id ?: old.targetId,
+                    offsetX = iv(offsetX, old.offsetX).coerceIn(-10000, 10000),
+                    offsetY = iv(offsetY, old.offsetY).coerceIn(-10000, 10000),
+                    trueStep = iv(trueStep, old.trueStep).coerceAtLeast(0),
+                    falseStep = iv(falseStep, old.falseStep).coerceAtLeast(0)
+                )
+                renderFlowEditor()
+            }.show()
+    }
+
     private fun reopenSettingsForMode(mode: AutomationMode) {
         if (settingsPanel == null) showControlPanel()
         showModeSettingsPanel(mode)
@@ -535,6 +765,7 @@ class AutoClickService : AccessibilityService() {
         AutomationMode.SINGLE -> "单点"
         AutomationMode.SEQUENCE -> "顺序"
         AutomationMode.IMAGE -> "识别"
+        AutomationMode.FLOW -> "流程"
     }
 
     private fun modeMark(mode: AutomationMode): String =
