@@ -727,6 +727,7 @@ class AutoClickService : AccessibilityService() {
         var duration: EditText? = null; var repeats: EditText? = null; var threshold: EditText? = null
         var offsetX: EditText? = null; var offsetY: EditText? = null; var trueStep: EditText? = null; var falseStep: EditText? = null
         var targetSpinner: Spinner? = null
+        var editDialog: AlertDialog? = null
         when (old.action) {
             FlowAction.CLICK -> {
                 x = field("点击 X 坐标", old.x.toInt().toString(), true)
@@ -747,7 +748,6 @@ class AutoClickService : AccessibilityService() {
                 targetSpinner!!.adapter = imageTargetAdapter(targets)
                 targetSpinner!!.setSelection(targets.indexOfFirst { it.id == old.targetId }.coerceAtLeast(0))
                 form.addView(targetSpinner)
-                var editDialog: AlertDialog? = null
                 form.addView(panelButton("＋ 新增识别图片（截图框选）") {
                     editDialog?.dismiss()
                     captureAndSelectTemplate(AutomationMode.FLOW) { saved ->
@@ -767,7 +767,6 @@ class AutoClickService : AccessibilityService() {
             FlowAction.LOOP_END, FlowAction.END -> form.addView(panelText("此步骤无需额外参数。", 12f, false))
         }
         val scroll = ScrollView(this).apply { addView(form) }
-        var editDialog: AlertDialog? = null
         val dialog = AlertDialog.Builder(this).setTitle(old.action.name).setView(scroll).setNegativeButton("取消", null)
             .setPositiveButton("保存") { _, _ ->
                 fun fv(input: EditText?, fallback: Float) = input?.text?.toString()?.toFloatOrNull() ?: fallback
@@ -1576,6 +1575,7 @@ class AutoClickService : AccessibilityService() {
         captureScreenshotWithoutFloatingUi(restoreAfterCapture = false) { bitmap ->
             if (bitmap == null) {
                 restoreFloatingUiAfterCapture()
+                onTargetSaved?.invoke(null)
                 Toast.makeText(this, "截屏失败，请确认无障碍服务已开启", Toast.LENGTH_LONG).show()
                 reopenSettingsForMode(returnMode)
             } else {
