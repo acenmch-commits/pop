@@ -679,10 +679,6 @@ class AutoClickService : AccessibilityService() {
                 6 -> FlowAction.LOOP_END
                 else -> FlowAction.END
             }
-            if ((action == FlowAction.IMAGE_CLICK || action == FlowAction.IMAGE_IF) && AutomationStore.loadImageTargets(this).isEmpty()) {
-                Toast.makeText(this, "请先在图片识别模式添加识别目标", Toast.LENGTH_LONG).show()
-                return@setItems
-            }
             val node = when (action) {
                 FlowAction.CLICK -> {
                     val (w, h) = realScreenSize()
@@ -693,7 +689,10 @@ class AutoClickService : AccessibilityService() {
                     FlowNode(action = action, x = w / 2f, y = h * 0.72f, x2 = w / 2f, y2 = h * 0.32f)
                 }
                 FlowAction.WAIT -> FlowNode(action = action, durationMs = 1000L)
-                FlowAction.IMAGE_CLICK, FlowAction.IMAGE_IF -> FlowNode(action = action, targetId = AutomationStore.loadImageTargets(this).first().id)
+                FlowAction.IMAGE_CLICK, FlowAction.IMAGE_IF -> FlowNode(
+                    action = action,
+                    targetId = AutomationStore.loadImageTargets(this).firstOrNull()?.id ?: ""
+                )
                 FlowAction.LOOP_START -> FlowNode(action = action, loopId = UUID.randomUUID().toString())
                 FlowAction.LOOP_END -> {
                     val open = flowEditorNodes.lastOrNull { start ->
