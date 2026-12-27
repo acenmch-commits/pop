@@ -56,6 +56,13 @@ object FlowStore {
     private const val PREFS = "pop_flow_tasks"
     private const val CURRENT = "current_flow"
     private const val PROFILES = "flow_profiles"
+    private const val ACTIVE_PROFILE = "active_flow_profile"
+
+    fun activeProfileName(context: Context): String =
+        prefs(context).getString(ACTIVE_PROFILE, "")?.trim().orEmpty()
+
+    fun setActiveProfileName(context: Context, name: String): Boolean =
+        prefs(context).edit().putString(ACTIVE_PROFILE, name.trim()).commit()
     // Kept for the standalone IMAGE mode; FLOW mode now stores this setting per node.
     private const val KEY_IMAGE_NO_MATCH_UP_SWIPE = "flow_image_no_match_up_swipe"
 
@@ -97,12 +104,16 @@ object FlowStore {
             put("name", name.trim())
             put("nodes", JSONArray(encode(nodes)))
         })
-        return prefs(context).edit().putString(PROFILES, updated.toString()).commit()
+        val saved = prefs(context).edit().putString(PROFILES, updated.toString()).commit()
+        if (saved) setActiveProfileName(context, name)
+        return saved
     }
 
     fun applyProfile(context: Context, name: String): Boolean {
         val nodes = profiles(context).firstOrNull { it.first.equals(name, true) }?.second ?: return false
-        return saveCurrent(context, nodes)
+        val saved = saveCurrent(context, nodes)
+        if (saved) setActiveProfileName(context, name)
+        return saved
     }
 
     fun deleteProfile(context: Context, name: String): Boolean {
@@ -115,7 +126,9 @@ object FlowStore {
             val item = old.optJSONObject(i) ?: continue
             if (item.optString("name").equals(name, true)) found = true else updated.put(item)
         }
-        return found && prefs(context).edit().putString(PROFILES, updated.toString()).commit()
+        val deleted = found && prefs(context).edit().putString(PROFILES, updated.toString()).commit()
+        if (deleted && activeProfileName(context).equals(name, true)) setActiveProfileName(context, "")
+        return deleted
     }
 
     private fun prefs(context: Context) =
