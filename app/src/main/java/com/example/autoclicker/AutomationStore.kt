@@ -42,7 +42,11 @@ data class RunTaskProfile(
     val intervalMs: Long,
     val randomDelayMs: Long,
     val repeatCount: Int,
-    val imageNoMatchUpSwipe: Boolean = false
+    val imageNoMatchUpSwipe: Boolean = false,
+    val singleX: Float = -1f,
+    val singleY: Float = -1f,
+    val steps: List<ClickStep> = emptyList(),
+    val imageTargets: List<ImageTarget> = emptyList()
 )
 
 data class ImageTarget(
@@ -156,6 +160,17 @@ object AutomationStore {
             put("randomDelayMs", profile.randomDelayMs.coerceIn(0L, 30_000L))
             put("repeatCount", profile.repeatCount.coerceAtLeast(0))
             put("imageNoMatchUpSwipe", profile.imageNoMatchUpSwipe)
+            put("singleX", profile.singleX.toDouble())
+            put("singleY", profile.singleY.toDouble())
+            put("steps", JSONArray().apply { profile.steps.forEach { put(it.toJson()) } })
+            put("imageTargets", JSONArray().apply {
+                profile.imageTargets.forEach { target ->
+                    put(JSONObject().apply {
+                        put("id", target.id); put("name", target.name); put("fileName", target.fileName)
+                        put("clickOffsetX", target.clickOffsetX); put("clickOffsetY", target.clickOffsetY)
+                    })
+                }
+            })
         })
         return prefs(context).edit().putString(KEY_TASK_PROFILES, kept.toString()).commit()
     }
@@ -175,7 +190,11 @@ object AutomationStore {
                         item.optLong("intervalMs", 500L).coerceIn(60L, 60_000L),
                         item.optLong("randomDelayMs", 0L).coerceIn(0L, 30_000L),
                         item.optInt("repeatCount", 0).coerceAtLeast(0),
-                        item.optBoolean("imageNoMatchUpSwipe", false)
+                        item.optBoolean("imageNoMatchUpSwipe", false),
+                        item.optDouble("singleX", -1.0).toFloat(),
+                        item.optDouble("singleY", -1.0).toFloat(),
+                        parseSteps(item.optJSONArray("steps")),
+                        parseImageTargets(item.optJSONArray("imageTargets"))
                     )
                 )
             }
@@ -188,7 +207,49 @@ object AutomationStore {
             context, profile.mode, profile.intervalMs, profile.randomDelayMs, profile.repeatCount
         )
         saveImageNoMatchUpSwipeEnabled(context, profile.imageNoMatchUpSwipe)
+        if (profile.singleX >= 0f && profile.singleY >= 0f) saveSinglePoint(context, profile.singleX, profile.singleY)
+        saveSteps(context, profile.steps)
+        if (profile.imageTargets.isNotEmpty()) saveImageTargets(context, profile.imageTargets)
         return settingsSaved
+    }
+
+    fun deleteTaskProfile(context: Context, name: String): Boolean {
+        val array = runCatching { JSONArray(prefs(context).getString(KEY_TASK_PROFILES, "[]") ?: "[]") }
+            .getOrNull() ?: return false
+        val kept = JSONArray()
+        var found = false
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            if (item.optString("name").equals(name, ignoreCase = true)) found = true else kept.put(item)
+        }
+        return found && prefs(context).edit().putString(KEY_TASK_PROFILES, kept.toString()).commit()
+    }
+
+    private fun parseSteps(array: JSONArray?): List<ClickStep> {
+        if (array == null) return emptyList()
+        return buildList {
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                val action = runCatching { StepAction.valueOf(item.optString("action", "CLICK")) }
+                    .getOrDefault(StepAction.CLICK)
+                add(ClickStep(action, item.optDouble("x1", 0.0).toFloat(),
+                    item.optDouble("y1", 0.0).toFloat(), item.optDouble("x2", 0.0).toFloat(),
+                    item.optDouble("y2", 0.0).toFloat(), item.optLong("durationMs", 60L).coerceAtLeast(40L)))
+            }
+        }
+    }
+
+    private fun parseImageTargets(array: JSONArray?): List<ImageTarget> {
+        if (array == null) return emptyList()
+        return buildList {
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                val id = item.optString("id"); val fileName = item.optString("fileName")
+                if (id.isNotBlank() && fileName.isNotBlank()) add(ImageTarget(id,
+                    item.optString("name", "识别目标"), fileName,
+                    item.optInt("clickOffsetX", 0), item.optInt("clickOffsetY", 0)))
+            }
+        }
     }
 
     fun mode(context: Context): AutomationMode = runCatching {
