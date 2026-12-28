@@ -835,7 +835,7 @@ class AutoClickService : AccessibilityService() {
         var duration: EditText? = null; var repeats: EditText? = null; var threshold: EditText? = null
         var stepDelay: EditText? = null
         var offsetX: EditText? = null; var offsetY: EditText? = null; var trueStep: EditText? = null; var falseStep: EditText? = null
-        var selectedTargetIds = old.targetIds.toMutableList()
+        var selectedTargetIds = old.targetIds.ifEmpty { listOf(old.targetId).filter(String::isNotBlank) }.toMutableList()
         var noMatchUpSwipe = old.noMatchUpSwipe
         var waitForClickCompletion = old.waitForClickCompletion
         var editDialog: AlertDialog? = null
