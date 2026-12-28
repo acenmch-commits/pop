@@ -439,8 +439,11 @@ object AutomationStore {
     }
 
     fun loadAvailableImageTargets(context: Context): List<ImageTarget> {
-        val candidates = loadImageTargets(context) + taskProfiles(context).flatMap { it.imageTargets } +
-            FlowStore.referencedImageTargets(context)
+        val activeTaskSnapshot = taskProfiles(context)
+            .firstOrNull { it.name.equals(activeTaskName(context), true) }?.imageTargets.orEmpty()
+        val candidates = activeTaskSnapshot + FlowStore.activeProfileImageTargets(context) +
+            FlowStore.currentImageTargets(context) + loadImageTargets(context) +
+            taskProfiles(context).flatMap { it.imageTargets } + FlowStore.referencedImageTargets(context)
         return candidates.distinctBy { it.id }.filter { target ->
             File(context.filesDir, target.fileName).let { it.exists() && it.length() > 0L }
         }
