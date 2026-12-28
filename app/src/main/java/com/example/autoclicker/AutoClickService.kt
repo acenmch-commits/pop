@@ -1277,8 +1277,9 @@ class AutoClickService : AccessibilityService() {
                     AutomationStore.loadImageTarget(this, target)?.let { target to it }
                 }.toMutableList()
                 val missing = flowNodes.firstOrNull { node ->
+                    val referencedIds = node.targetIds.ifEmpty { listOf(node.targetId).filter(String::isNotBlank) }
                     (node.action == FlowAction.IMAGE_IF || node.action == FlowAction.IMAGE_CLICK || node.action == FlowAction.LOOP_END) &&
-                        node.targetIds.isNotEmpty() && node.targetIds.none { id -> activeImageTargets.any { it.first.id == id } }
+                        referencedIds.isNotEmpty() && referencedIds.none { id -> activeImageTargets.any { it.first.id == id } }
                 }
                 if (missing != null) {
                     Toast.makeText(this, "流程引用的识别目标不存在，请重新编辑该步骤", Toast.LENGTH_LONG).show()
@@ -1368,7 +1369,9 @@ class AutoClickService : AccessibilityService() {
                     Toast.makeText(this, "流程循环结构不完整，请检查循环开始/结束", Toast.LENGTH_LONG).show()
                     return
                 }
-                if (node.targetIds.isNotEmpty()) {
+                // Older saved flows may have targetId but an empty targetIds array.
+                // Treat either representation as an enabled image-based loop exit condition.
+                if (node.targetIds.isNotEmpty() || node.targetId.isNotBlank()) {
                     evaluateFlowImageNode(node, generation)
                     return
                 }
