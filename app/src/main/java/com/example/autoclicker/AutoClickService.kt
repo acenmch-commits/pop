@@ -1060,6 +1060,7 @@ class AutoClickService : AccessibilityService() {
     private fun beginFlowClickPointSelection(index: Int, old: FlowNode) {
         removeCaptureOverlay()
         val root = FrameLayout(this).apply { setBackgroundColor(Color.TRANSPARENT) }
+        lateinit var marker: TextView
         val toolbar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1068,7 +1069,7 @@ class AutoClickService : AccessibilityService() {
         }
         toolbar.addView(panelText("拖动定位按钮到要点击的位置", 12f, true), LinearLayout.LayoutParams(0, -2, 1f))
         toolbar.addView(panelButton("取消") { removeCaptureOverlay(); editFlowNode(index, old) })
-        val marker = TextView(this).apply {
+        marker = TextView(this).apply {
             text = "✥ 拖动定位"
             textSize = 13f
             setTextColor(Color.WHITE)
@@ -1138,10 +1139,12 @@ class AutoClickService : AccessibilityService() {
         root.addView(panelText("图片内：点击放大图片直接选点。图片外：使用方向按钮微调，不必输入坐标。", 10f, false))
         val stepRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         stepRow.addView(panelText("微调步长", 11f, false), LinearLayout.LayoutParams(0, -2, 1f))
-        stepRow.addView(panelButton("步长：10px") {
+        lateinit var stepButton: Button
+        stepButton = panelButton("步长：10px") {
             step = when (step) { 10 -> 50; 50 -> 100; else -> 10 }
-            (it as Button).text = "步长：${step}px"
-        })
+            stepButton.text = "步长：${step}px"
+        }
+        stepRow.addView(stepButton)
         root.addView(stepRow)
         fun adjust(dx: Int, dy: Int) {
             offsetX = (offsetX + dx * step).coerceIn(-10000, 10000)
