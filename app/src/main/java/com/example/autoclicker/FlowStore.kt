@@ -25,7 +25,8 @@ data class FlowNode(
     val loopId: String = "",
     val targetIds: List<String> = if (targetId.isBlank()) emptyList() else listOf(targetId),
     val noMatchUpSwipe: Boolean = false,
-    val waitForClickCompletion: Boolean = true
+    val waitForClickCompletion: Boolean = true,
+    val delayMs: Long = 0L
 ) {
     fun toJson() = JSONObject().apply {
         put("id", id); put("action", action.name)
@@ -36,7 +37,7 @@ data class FlowNode(
         put("threshold", threshold.toDouble()); put("trueStep", trueStep)
         put("falseStep", falseStep); put("repeatCount", repeatCount); put("loopId", loopId)
         put("targetIds", JSONArray(targetIds.distinct())); put("noMatchUpSwipe", noMatchUpSwipe)
-        put("waitForClickCompletion", waitForClickCompletion)
+        put("waitForClickCompletion", waitForClickCompletion); put("delayMs", delayMs)
     }
 
     fun label(index: Int, targetName: String = targetId): String {
@@ -243,7 +244,8 @@ object FlowStore {
                         item.optString("targetId").takeIf { it.isNotBlank() }?.let { listOf(it) } ?: emptyList()
                     },
                     noMatchUpSwipe = item.optBoolean("noMatchUpSwipe", false),
-                    waitForClickCompletion = item.optBoolean("waitForClickCompletion", true)
+                    waitForClickCompletion = item.optBoolean("waitForClickCompletion", true),
+                    delayMs = item.optLong("delayMs", 0L).coerceIn(0L, 600_000L)
                 ))
             }
         }
