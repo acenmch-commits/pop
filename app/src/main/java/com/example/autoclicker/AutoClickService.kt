@@ -553,7 +553,7 @@ class AutoClickService : AccessibilityService() {
                         AutomationStore.singlePoint(this).first,
                         AutomationStore.singlePoint(this).second,
                         AutomationStore.loadSteps(this),
-                        AutomationStore.loadImageTargets(this)
+                        AutomationStore.loadImageTargetsForActiveTask(this) ?: AutomationStore.loadImageTargets(this)
                     )
                 )
                 Toast.makeText(this, if (saved) "任务已保存" else "任务保存失败", Toast.LENGTH_SHORT).show()
