@@ -835,6 +835,7 @@ class AutoClickService : AccessibilityService() {
         var offsetX: EditText? = null; var offsetY: EditText? = null; var trueStep: EditText? = null; var falseStep: EditText? = null
         var selectedOffsetX = old.offsetX
         var selectedOffsetY = old.offsetY
+        val selectedTargetOffsets = old.targetOffsets.toMutableMap()
         var selectedClickX = old.x
         var selectedClickY = old.y
         var selectedTargetIds = old.targetIds.ifEmpty { listOf(old.targetId).filter(String::isNotBlank) }.toMutableList()
@@ -925,16 +926,31 @@ class AutoClickService : AccessibilityService() {
                     preClickDelay = field("识别到图片后、点击前的延时（毫秒，0 = 立即点击）", old.preClickDelayMs.toString())
                     selectedOffsetX = old.offsetX
                     selectedOffsetY = old.offsetY
-                    form.addView(panelText("当前点击偏移：${selectedOffsetX}, ${selectedOffsetY} px（相对识别图片中心）", 11f, false))
-                    form.addView(panelButton("放大识别图片并选择点击位置 / 图片外微调") {
-                        val target = targets.firstOrNull { it.id in selectedTargetIds }
-                        if (target == null) Toast.makeText(this, "请先选择识别图片", Toast.LENGTH_SHORT).show()
-                        else showImageClickPositionEditor(target, selectedOffsetX, selectedOffsetY) { ox, oy ->
-                            selectedOffsetX = ox
-                            selectedOffsetY = oy
-                            Toast.makeText(this, "已选择点击偏移：$ox, $oy", Toast.LENGTH_SHORT).show()
+                    form.addView(panelText("每张识别图片可单独设置点击位置；未单独设置的图片沿用旧版通用偏移。", 11f, false))
+                    val perTargetOffsets = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                    fun renderPerTargetOffsets() {
+                        perTargetOffsets.removeAllViews()
+                        selectedTargetIds.toList().forEach { targetKey ->
+                            val target = targets.firstOrNull { it.id == targetKey } ?: return@forEach
+                            val offset = selectedTargetOffsets[targetKey] ?: (old.offsetX to old.offsetY)
+                            val row = LinearLayout(this).apply {
+                                orientation = LinearLayout.VERTICAL
+                                setPadding(dp(6), dp(6), dp(6), dp(6))
+                                background = rounded(Color.rgb(42, 52, 70), 8)
+                            }
+                            row.addView(panelText(target.name + "：X ${offset.first}, Y ${offset.second} px", 11f, true))
+                            row.addView(panelButton("为这张图片单独选择点击位置") {
+                                showImageClickPositionEditor(target, offset.first, offset.second) { ox, oy ->
+                                    selectedTargetOffsets[targetKey] = ox to oy
+                                    renderPerTargetOffsets()
+                                    Toast.makeText(this, "${target.name} 点击位置已更新", Toast.LENGTH_SHORT).show()
+                                }
+                            })
+                            perTargetOffsets.addView(row)
                         }
-                    })
+                    }
+                    renderPerTargetOffsets()
+                    form.addView(perTargetOffsets)
                     lateinit var waitButton: Button
                     waitButton = panelButton(if (waitForClickCompletion) "等待图像出现并点击后再执行下一步：开启 ✓" else "等待图像出现并点击后再执行下一步：关闭") {
                         waitForClickCompletion = !waitForClickCompletion
@@ -979,6 +995,8 @@ class AutoClickService : AccessibilityService() {
                     preClickDelayMs = lv(preClickDelay, old.preClickDelayMs).coerceIn(0L, 600_000L),
                     offsetX = selectedOffsetX.coerceIn(-10000, 10000),
                     offsetY = selectedOffsetY.coerceIn(-10000, 10000),
+                    targetOffsets = selectedTargetOffsets.filterKeys { it in selectedTargetIds }
+                        .mapValues { (_, offset) -> offset.first.coerceIn(-10000, 10000) to offset.second.coerceIn(-10000, 10000) },
                     trueStep = iv(trueStep, old.trueStep).coerceAtLeast(0),
                     falseStep = iv(falseStep, old.falseStep).coerceAtLeast(0)
                 )
@@ -1685,8 +1703,9 @@ class AutoClickService : AccessibilityService() {
                             FlowAction.IMAGE_CLICK -> {
                                 if (matched && result != null) {
                                     val (screenWidth, screenHeight) = realScreenSize()
-                                    val clickX = (result.second.x + node.offsetX).coerceIn(0f, (screenWidth - 1).coerceAtLeast(0).toFloat())
-                                    val clickY = (result.second.y + node.offsetY).coerceIn(0f, (screenHeight - 1).coerceAtLeast(0).toFloat())
+                                    val targetOffset = node.targetOffsets[result.first.id] ?: (node.offsetX to node.offsetY)
+                                    val clickX = (result.second.x + targetOffset.first).coerceIn(0f, (screenWidth - 1).coerceAtLeast(0).toFloat())
+                                    val clickY = (result.second.y + targetOffset.second).coerceIn(0f, (screenHeight - 1).coerceAtLeast(0).toFloat())
                                     val nodeIndex = flowIndex
                                     val performClick: () -> Unit = {
                                         if (isRunActive(generation) &&
