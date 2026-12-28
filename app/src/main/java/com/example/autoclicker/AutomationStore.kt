@@ -154,6 +154,18 @@ object AutomationStore {
         prefs(context).edit().putString(KEY_ACTIVE_TASK_NAME, name.trim()).commit()
 
     fun saveTaskProfile(context: Context, profile: RunTaskProfile): Boolean {
+        // Give every saved image task its own physical template files and IDs.
+        // This prevents deleting/editing a target in one task from affecting another.
+        val taskTargets = profile.imageTargets.mapNotNull { source ->
+            val sourceFile = File(context.filesDir, source.fileName)
+            if (!sourceFile.exists() || sourceFile.length() <= 0L) return@mapNotNull null
+            val newId = UUID.randomUUID().toString()
+            val newFileName = "pop_task_${newId}.png"
+            val destination = File(context.filesDir, newFileName)
+            runCatching { sourceFile.copyTo(destination, overwrite = true) }.getOrNull()
+                ?.let { source.copy(id = newId, fileName = newFileName) }
+        }
+        val savedProfile = profile.copy(imageTargets = taskTargets)
         val array = JSONArray(prefs(context).getString(KEY_TASK_PROFILES, "[]") ?: "[]")
         val kept = JSONArray()
         for (i in 0 until array.length()) {
@@ -161,7 +173,7 @@ object AutomationStore {
             if (!item.optString("name").equals(profile.name, ignoreCase = true)) kept.put(item)
         }
         kept.put(JSONObject().apply {
-            put("name", profile.name)
+            put("name", savedProfile.name)
             put("mode", profile.mode.name)
             put("intervalMs", profile.intervalMs.coerceIn(60L, 60_000L))
             put("randomDelayMs", profile.randomDelayMs.coerceIn(0L, 30_000L))
@@ -171,7 +183,7 @@ object AutomationStore {
             put("singleY", profile.singleY.toDouble())
             put("steps", JSONArray().apply { profile.steps.forEach { put(it.toJson()) } })
             put("imageTargets", JSONArray().apply {
-                profile.imageTargets.forEach { target ->
+                savedProfile.imageTargets.forEach { target ->
                     put(JSONObject().apply {
                         put("id", target.id); put("name", target.name); put("fileName", target.fileName)
                         put("clickOffsetX", target.clickOffsetX); put("clickOffsetY", target.clickOffsetY)
@@ -180,7 +192,7 @@ object AutomationStore {
             })
         })
         val saved = prefs(context).edit().putString(KEY_TASK_PROFILES, kept.toString()).commit()
-        if (saved) setActiveTaskName(context, profile.name)
+        if (saved) setActiveTaskName(context, savedProfile.name)
         return saved
     }
 
@@ -439,6 +451,60 @@ object AutomationStore {
             })
         }
         return prefs(context).edit().putString(KEY_IMAGE_TARGETS, array.toString()).commit()
+    }
+
+    private fun updateActiveTaskTargets(context: Context, targets: List<ImageTarget>): Boolean {
+        val activeName = activeTaskName(context)
+        if (activeName.isBlank()) return false
+        val array = runCatching { JSONArray(prefs(context).getString(KEY_TASK_PROFILES, "[]") ?: "[]") }.getOrNull() ?: return false
+        var found = false
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            if (!item.optString("name").equals(activeName, true)) continue
+            item.put("imageTargets", JSONArray().apply {
+                targets.forEach { target -> put(JSONObject().apply {
+                    put("id", target.id); put("name", target.name); put("fileName", target.fileName)
+                    put("clickOffsetX", target.clickOffsetX); put("clickOffsetY", target.clickOffsetY)
+                }) }
+            })
+            found = true
+            break
+        }
+        return found && prefs(context).edit().putString(KEY_TASK_PROFILES, array.toString()).commit()
+    }
+
+    fun addImageTargetToActiveTask(context: Context, bitmap: Bitmap): ImageTarget? {
+        val current = loadImageTargetsForActiveTask(context) ?: return null
+        val id = UUID.randomUUID().toString()
+        val fileName = "pop_task_${id}.png"
+        val file = File(context.filesDir, fileName)
+        return try {
+            val wrote = FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            if (!wrote || file.length() == 0L) { file.delete(); return null }
+            val target = ImageTarget(id, "识别目标 ${current.size + 1}", fileName)
+            if (!updateActiveTaskTargets(context, current + target)) { file.delete(); return null }
+            target
+        } catch (_: Exception) { file.delete(); null }
+    }
+
+    fun deleteActiveTaskImageTarget(context: Context, targetId: String): Boolean {
+        val current = loadImageTargetsForActiveTask(context) ?: return false
+        val target = current.firstOrNull { it.id == targetId } ?: return false
+        val saved = updateActiveTaskTargets(context, current.filterNot { it.id == targetId })
+        if (saved) {
+            val referencedElsewhere = taskProfiles(context).any { it.name != activeTaskName(context) && it.imageTargets.any { t -> t.id == targetId } } ||
+                FlowStore.referencedImageTargets(context).any { it.id == targetId }
+            if (!referencedElsewhere) File(context.filesDir, target.fileName).delete()
+        }
+        return saved
+    }
+
+    fun saveActiveTaskImageTargetClickOffset(context: Context, targetId: String, offsetX: Int, offsetY: Int): Boolean {
+        val current = loadImageTargetsForActiveTask(context) ?: return false
+        if (current.none { it.id == targetId }) return false
+        return updateActiveTaskTargets(context, current.map { target ->
+            if (target.id == targetId) target.copy(clickOffsetX = offsetX.coerceIn(-10000, 10000), clickOffsetY = offsetY.coerceIn(-10000, 10000)) else target
+        })
     }
 
     fun loadImageTargetsForActiveTask(context: Context): List<ImageTarget>? {
