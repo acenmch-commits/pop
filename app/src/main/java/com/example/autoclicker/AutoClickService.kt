@@ -1390,8 +1390,8 @@ class AutoClickService : AccessibilityService() {
         endY: Float,
         durationMs: Long,
         generation: Int,
-        onCompleted: () -> Unit,
-        onDispatched: (() -> Unit)? = null
+        onDispatched: (() -> Unit)? = null,
+        onCompleted: () -> Unit
     ) {
         if (!isRunActive(generation)) return
         val path = Path().apply {
