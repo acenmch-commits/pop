@@ -80,9 +80,9 @@ object FlowStore {
 
     fun saveCurrent(context: Context, nodes: List<FlowNode>, targets: List<ImageTarget>?): Boolean {
         val ids = nodes.flatMap { it.targetIds.ifEmpty { listOf(it.targetId).filter(String::isNotBlank) } }.toSet()
-        val available = (targets ?: (AutomationStore.loadImageTargets(context) + currentImageTargets(context) + profileImageTargets(context)))
-            .associateBy { it.id }
-        val snapshot = available.values.filter { it.id in ids }
+        val available = (targets ?: (currentImageTargets(context) + activeProfileImageTargets(context) +
+            profileImageTargets(context) + AutomationStore.loadImageTargets(context))).distinctBy { it.id }
+        val snapshot = available.filter { it.id in ids }
         val editor = prefs(context).edit().putString(CURRENT, encode(nodes))
             .putString(CURRENT_TARGETS, encodeTargets(snapshot))
         return editor.commit()
@@ -165,9 +165,9 @@ object FlowStore {
             if (!item.optString("name").equals(name, true)) updated.put(item)
         }
         val ids = nodes.flatMap { it.targetIds.ifEmpty { listOf(it.targetId).filter(String::isNotBlank) } }.toSet()
-        val available = (targets ?: (AutomationStore.loadImageTargets(context) + currentImageTargets(context) + profileImageTargets(context)))
-            .associateBy { it.id }
-        val snapshots = available.values.filter { it.id in ids }
+        val available = (targets ?: (currentImageTargets(context) + activeProfileImageTargets(context) +
+            profileImageTargets(context) + AutomationStore.loadImageTargets(context))).distinctBy { it.id }
+        val snapshots = available.filter { it.id in ids }
         updated.put(JSONObject().apply {
             put("name", name.trim())
             put("nodes", JSONArray(encode(nodes)))
