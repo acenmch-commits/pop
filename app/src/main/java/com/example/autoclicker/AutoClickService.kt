@@ -668,7 +668,7 @@ class AutoClickService : AccessibilityService() {
         content.addView(panelText("已保存的流程任务", 12f, true))
         FlowStore.profiles(this).forEach { (name, nodes) ->
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            row.addView(panelButton("载入：" + name + "（" + nodes.size + "步）") {
+            row.addView(panelButton((if (FlowStore.activeProfileName(this).equals(name, true)) "✓ 当前：" else "载入：") + name + "（" + nodes.size + "步）") {
                 flowEditorNodes.clear()
                 flowEditorNodes.addAll(nodes)
                 FlowStore.applyProfile(this, name)
@@ -1184,7 +1184,8 @@ class AutoClickService : AccessibilityService() {
                     Toast.makeText(this, "图片识别需要 Android 11 或更高版本", Toast.LENGTH_LONG).show()
                     return
                 }
-                val targets = AutomationStore.loadAvailableImageTargets(this)
+                val targets = AutomationStore.loadImageTargetsForActiveTask(this)
+                    ?: AutomationStore.loadImageTargets(this)
                 if (targets.isEmpty()) {
                     Toast.makeText(this, "请先添加至少一个识别目标", Toast.LENGTH_LONG).show()
                     return
