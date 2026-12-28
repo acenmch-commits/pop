@@ -833,11 +833,13 @@ class AutoClickService : AccessibilityService() {
         }
         var x: EditText? = null; var y: EditText? = null; var x2: EditText? = null; var y2: EditText? = null
         var duration: EditText? = null; var repeats: EditText? = null; var threshold: EditText? = null
+        var stepDelay: EditText? = null
         var offsetX: EditText? = null; var offsetY: EditText? = null; var trueStep: EditText? = null; var falseStep: EditText? = null
         var selectedTargetIds = old.targetIds.toMutableList()
         var noMatchUpSwipe = old.noMatchUpSwipe
         var waitForClickCompletion = old.waitForClickCompletion
         var editDialog: AlertDialog? = null
+        stepDelay = field("本步骤完成后的延迟（毫秒，0 = 不延迟）", old.delayMs.toString())
         when (old.action) {
             FlowAction.CLICK -> {
                 x = field("点击 X 坐标", old.x.toInt().toString(), true)
@@ -918,9 +920,9 @@ class AutoClickService : AccessibilityService() {
                     offsetX = field("点击偏移 X（相对匹配目标中心）", old.offsetX.toString(), true)
                     offsetY = field("点击偏移 Y（相对匹配目标中心）", old.offsetY.toString(), true)
                     lateinit var waitButton: Button
-                    waitButton = panelButton(if (waitForClickCompletion) "点击完成后再执行下一步：开启 ✓" else "点击完成后再执行下一步：关闭") {
+                    waitButton = panelButton(if (waitForClickCompletion) "等待图像出现并点击后再执行下一步：开启 ✓" else "等待图像出现并点击后再执行下一步：关闭") {
                         waitForClickCompletion = !waitForClickCompletion
-                        waitButton.text = if (waitForClickCompletion) "点击完成后再执行下一步：开启 ✓" else "点击完成后再执行下一步：关闭"
+                        waitButton.text = if (waitForClickCompletion) "等待图像出现并点击后再执行下一步：开启 ✓" else "等待图像出现并点击后再执行下一步：关闭"
                     }
                     form.addView(waitButton)
                 } else if (old.action == FlowAction.IMAGE_IF) {
@@ -955,6 +957,7 @@ class AutoClickService : AccessibilityService() {
                     targetIds = selectedTargetIds.distinct(),
                     noMatchUpSwipe = noMatchUpSwipe,
                     waitForClickCompletion = waitForClickCompletion,
+                    delayMs = lv(stepDelay, old.delayMs).coerceIn(0L, 600_000L),
                     offsetX = iv(offsetX, old.offsetX).coerceIn(-10000, 10000),
                     offsetY = iv(offsetY, old.offsetY).coerceIn(-10000, 10000),
                     trueStep = iv(trueStep, old.trueStep).coerceAtLeast(0),
@@ -1302,6 +1305,12 @@ class AutoClickService : AccessibilityService() {
         }
     }
 
+    private fun scheduleFlowNext(node: FlowNode, generation: Int) {
+        if (!isRunActive(generation)) return
+        val delay = node.delayMs.coerceIn(0L, 600_000L) + nextDelay()
+        handler.postDelayed({ executeFlowNode(generation) }, delay)
+    }
+
     private fun executeFlowNode(generation: Int) {
         if (!isRunActive(generation)) return
         if (flowIndex !in flowNodes.indices) {
@@ -1317,10 +1326,10 @@ class AutoClickService : AccessibilityService() {
                 dispatchFlowGesture(node.x, node.y, node.x, node.y, node.durationMs.coerceIn(40L, 500L), generation) {
                     flowClickRemaining--
                     if (flowClickRemaining > 0) {
-                        handler.postDelayed({ executeFlowNode(generation) }, nextDelay())
+                        handler.postDelayed({ executeFlowNode(generation) }, node.delayMs.coerceIn(0L, 600_000L) + nextDelay())
                     } else {
                         flowIndex++
-                        handler.postDelayed({ executeFlowNode(generation) }, nextDelay())
+                        scheduleFlowNext(node, generation)
                     }
                 }
             }
@@ -1328,13 +1337,13 @@ class AutoClickService : AccessibilityService() {
                 node.x, node.y, node.x2, node.y2, node.durationMs.coerceIn(80L, 10_000L), generation
             ) {
                 flowIndex++
-                handler.postDelayed({ executeFlowNode(generation) }, nextDelay())
+                scheduleFlowNext(node, generation)
             }
             FlowAction.WAIT -> {
                 handler.postDelayed({
                     if (isRunActive(generation)) {
                         flowIndex++
-                        executeFlowNode(generation)
+                        scheduleFlowNext(node, generation)
                     }
                 }, node.durationMs.coerceIn(40L, 600_000L))
             }
@@ -1350,7 +1359,7 @@ class AutoClickService : AccessibilityService() {
                 }
                 flowLoopStack.addLast(FlowLoopFrame(flowIndex, endIndex, node.repeatCount.coerceAtLeast(1)))
                 flowIndex++
-                executeFlowNode(generation)
+                scheduleFlowNext(node, generation)
             }
             FlowAction.LOOP_END -> {
                 val frame = flowLoopStack.lastOrNull()
@@ -1363,7 +1372,7 @@ class AutoClickService : AccessibilityService() {
                     evaluateFlowImageNode(node, generation)
                     return
                 }
-                advanceFlowLoop(frame, generation)
+                advanceFlowLoop(frame, generation, node)
             }
             FlowAction.END -> {
                 stopAutomation()
@@ -1372,7 +1381,7 @@ class AutoClickService : AccessibilityService() {
         }
     }
 
-    private fun advanceFlowLoop(frame: FlowLoopFrame, generation: Int) {
+    private fun advanceFlowLoop(frame: FlowLoopFrame, generation: Int, node: FlowNode) {
         if (frame.remaining > 1) {
             frame.remaining--
             flowIndex = frame.startIndex + 1
@@ -1380,7 +1389,7 @@ class AutoClickService : AccessibilityService() {
             flowLoopStack.removeLast()
             flowIndex++
         }
-        executeFlowNode(generation)
+        scheduleFlowNext(node, generation)
     }
 
     private fun dispatchFlowGesture(
@@ -1504,7 +1513,7 @@ class AutoClickService : AccessibilityService() {
                                 val destination = if (matched) node.trueStep else node.falseStep
                                 val nextIndex = if (destination <= 0) flowIndex + 1 else destination - 1
                                 jumpFlowTo(nextIndex)
-                                handler.postDelayed({ executeFlowNode(generation) }, nextDelay())
+                                scheduleFlowNext(node, generation)
                             }
                             FlowAction.LOOP_END -> {
                                 val frame = flowLoopStack.lastOrNull()
@@ -1516,32 +1525,43 @@ class AutoClickService : AccessibilityService() {
                                     flowIndex++
                                     executeFlowNode(generation)
                                 } else {
-                                    advanceFlowLoop(frame, generation)
+                                    advanceFlowLoop(frame, generation, node)
                                 }
                             }
-                            FlowAction.IMAGE_CLICK -> if (matched && result != null) {
-                                val (screenWidth, screenHeight) = realScreenSize()
-                                val clickX = (result.second.x + node.offsetX).coerceIn(0f, (screenWidth - 1).coerceAtLeast(0).toFloat())
-                                val clickY = (result.second.y + node.offsetY).coerceIn(0f, (screenHeight - 1).coerceAtLeast(0).toFloat())
-                                showClickPositionIndicator(clickX, clickY)
-                                val advance: () -> Unit = {
-                                    if (isRunActive(generation)) {
-                                        flowIndex++
-                                        handler.postDelayed({ executeFlowNode(generation) }, nextDelay())
+                            FlowAction.IMAGE_CLICK -> {
+                                if (matched && result != null) {
+                                    val (screenWidth, screenHeight) = realScreenSize()
+                                    val clickX = (result.second.x + node.offsetX).coerceIn(0f, (screenWidth - 1).coerceAtLeast(0).toFloat())
+                                    val clickY = (result.second.y + node.offsetY).coerceIn(0f, (screenHeight - 1).coerceAtLeast(0).toFloat())
+                                    showClickPositionIndicator(clickX, clickY)
+                                    val advance: () -> Unit = {
+                                        if (isRunActive(generation)) {
+                                            flowIndex++
+                                            scheduleFlowNext(node, generation)
+                                        }
                                     }
-                                }
-                                if (node.waitForClickCompletion) {
-                                    dispatchFlowGesture(clickX, clickY, clickX, clickY, 60L, generation, onGestureCompleted = advance)
+                                    if (node.waitForClickCompletion) {
+                                        dispatchFlowGesture(clickX, clickY, clickX, clickY, 60L, generation, onGestureCompleted = advance)
+                                    } else {
+                                        dispatchFlowGesture(
+                                            clickX, clickY, clickX, clickY, 60L, generation,
+                                            onGestureCompleted = { },
+                                            onDispatched = advance
+                                        )
+                                    }
+                                } else if (node.waitForClickCompletion) {
+                                    // Keep polling this IMAGE_CLICK node until the target appears.
+                                    val retry: () -> Unit = {
+                                        if (isRunActive(generation)) {
+                                            handler.postDelayed({ evaluateFlowImageNode(node, generation) }, 500L)
+                                        }
+                                    }
+                                    if (node.noMatchUpSwipe) dispatchFlowNoMatchUpSwipe(generation, retry)
+                                    else retry()
                                 } else {
-                                    dispatchFlowGesture(
-                                        clickX, clickY, clickX, clickY, 60L, generation,
-                                        onGestureCompleted = { },
-                                        onDispatched = advance
-                                    )
+                                    flowIndex++
+                                    scheduleFlowNext(node, generation)
                                 }
-                            } else {
-                                flowIndex++
-                                handler.postDelayed({ executeFlowNode(generation) }, nextDelay())
                             }
                             else -> Unit
                         }
