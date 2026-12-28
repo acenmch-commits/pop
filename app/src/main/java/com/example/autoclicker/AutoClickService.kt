@@ -1391,7 +1391,7 @@ class AutoClickService : AccessibilityService() {
         durationMs: Long,
         generation: Int,
         onDispatched: (() -> Unit)? = null,
-        onCompleted: () -> Unit
+        onGestureCompleted: () -> Unit
     ) {
         if (!isRunActive(generation)) return
         val path = Path().apply {
@@ -1412,7 +1412,7 @@ class AutoClickService : AccessibilityService() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
                 if (!isRunActive(generation)) return
                 consecutiveGestureCancellations = 0
-                if (onDispatched == null) onCompleted()
+                if (onDispatched == null) onGestureCompleted.invoke()
             }
 
             override fun onCancelled(gestureDescription: GestureDescription?) {
@@ -1457,7 +1457,7 @@ class AutoClickService : AccessibilityService() {
         val x = screenWidth / 2f
         val startY = (screenHeight * 0.72f).coerceIn(0f, (screenHeight - 1).coerceAtLeast(0).toFloat())
         val endY = (screenHeight * 0.32f).coerceIn(0f, (screenHeight - 1).coerceAtLeast(0).toFloat())
-        dispatchFlowGesture(x, startY, x, endY, 420L, generation, onCompleted = onCompleted)
+        dispatchFlowGesture(x, startY, x, endY, 420L, generation, onGestureCompleted = onCompleted)
     }
 
     private fun evaluateFlowImageNode(node: FlowNode, generation: Int) {
@@ -1531,11 +1531,11 @@ class AutoClickService : AccessibilityService() {
                                     }
                                 }
                                 if (node.waitForClickCompletion) {
-                                    dispatchFlowGesture(clickX, clickY, clickX, clickY, 60L, generation, onCompleted = advance)
+                                    dispatchFlowGesture(clickX, clickY, clickX, clickY, 60L, generation, onGestureCompleted = advance)
                                 } else {
                                     dispatchFlowGesture(
                                         clickX, clickY, clickX, clickY, 60L, generation,
-                                        onCompleted = { },
+                                        onGestureCompleted = { },
                                         onDispatched = advance
                                     )
                                 }
