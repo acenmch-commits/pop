@@ -400,7 +400,7 @@ class AutoClickService : AccessibilityService() {
                     content.addView(panelText("图片识别需要 Android 11 或更高版本。", 11f, false))
                 } else {
                     content.addView(panelButton("＋ 添加识别目标（截屏框选）") { captureAndSelectTemplate() })
-                    val targets = AutomationStore.loadAvailableImageTargets(this)
+                    val targets = AutomationStore.loadImageTargets(this)
                     content.addView(panelText("已保存识别目标：" + targets.size, 11f, false))
                     targets.forEachIndexed { index, target ->
                         val row = LinearLayout(this).apply {
@@ -796,7 +796,7 @@ class AutoClickService : AccessibilityService() {
                 FlowAction.WAIT -> FlowNode(action = action, durationMs = 1000L)
                 FlowAction.IMAGE_CLICK, FlowAction.IMAGE_IF -> FlowNode(
                     action = action,
-                    targetId = AutomationStore.loadImageTargets(this).firstOrNull()?.id ?: ""
+                    targetId = AutomationStore.loadAvailableImageTargets(this).firstOrNull()?.id ?: ""
                 )
                 FlowAction.LOOP_START -> FlowNode(action = action, loopId = UUID.randomUUID().toString())
                 FlowAction.LOOP_END -> {
@@ -847,7 +847,7 @@ class AutoClickService : AccessibilityService() {
             }
             FlowAction.WAIT -> duration = field("等待时长（毫秒）", old.durationMs.toString())
             FlowAction.IMAGE_CLICK, FlowAction.IMAGE_IF, FlowAction.LOOP_END -> {
-                val targets = AutomationStore.loadImageTargets(this)
+                val targets = AutomationStore.loadAvailableImageTargets(this)
                 val targetSummary = panelText("", 11f, false)
                 fun refreshTargetSummary() {
                     val names = targets.filter { it.id in selectedTargetIds }.joinToString("、") { it.name }
@@ -1184,7 +1184,7 @@ class AutoClickService : AccessibilityService() {
                     Toast.makeText(this, "图片识别需要 Android 11 或更高版本", Toast.LENGTH_LONG).show()
                     return
                 }
-                val targets = AutomationStore.loadImageTargets(this)
+                val targets = AutomationStore.loadAvailableImageTargets(this)
                 if (targets.isEmpty()) {
                     Toast.makeText(this, "请先添加至少一个识别目标", Toast.LENGTH_LONG).show()
                     return
