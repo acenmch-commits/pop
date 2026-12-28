@@ -1457,7 +1457,7 @@ class AutoClickService : AccessibilityService() {
         val x = screenWidth / 2f
         val startY = (screenHeight * 0.72f).coerceIn(0f, (screenHeight - 1).coerceAtLeast(0).toFloat())
         val endY = (screenHeight * 0.32f).coerceIn(0f, (screenHeight - 1).coerceAtLeast(0).toFloat())
-        dispatchFlowGesture(x, startY, x, endY, 420L, generation, onCompleted)
+        dispatchFlowGesture(x, startY, x, endY, 420L, generation, onCompleted = onCompleted)
     }
 
     private fun evaluateFlowImageNode(node: FlowNode, generation: Int) {
@@ -1531,7 +1531,7 @@ class AutoClickService : AccessibilityService() {
                                     }
                                 }
                                 if (node.waitForClickCompletion) {
-                                    dispatchFlowGesture(clickX, clickY, clickX, clickY, 60L, generation, advance)
+                                    dispatchFlowGesture(clickX, clickY, clickX, clickY, 60L, generation, onCompleted = advance)
                                 } else {
                                     dispatchFlowGesture(
                                         clickX, clickY, clickX, clickY, 60L, generation,
