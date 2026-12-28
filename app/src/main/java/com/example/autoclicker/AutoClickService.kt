@@ -400,8 +400,9 @@ class AutoClickService : AccessibilityService() {
                     content.addView(panelText("图片识别需要 Android 11 或更高版本。", 11f, false))
                 } else {
                     content.addView(panelButton("＋ 添加识别目标（截屏框选）") { captureAndSelectTemplate() })
-                    val targets = AutomationStore.loadImageTargets(this)
-                    content.addView(panelText("已保存识别目标：" + targets.size, 11f, false))
+                    val activeTaskTargets = AutomationStore.loadImageTargetsForActiveTask(this)
+                    val targets = activeTaskTargets ?: AutomationStore.loadImageTargets(this)
+                    content.addView(panelText((if (activeTaskTargets != null) "当前任务识别目标：" else "已保存识别目标：") + targets.size, 11f, false))
                     targets.forEachIndexed { index, target ->
                         val row = LinearLayout(this).apply {
                             orientation = LinearLayout.HORIZONTAL
@@ -412,7 +413,8 @@ class AutoClickService : AccessibilityService() {
                             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                         )
                         row.addView(panelButton("删除") {
-                            AutomationStore.deleteImageTarget(this, target.id)
+                            if (activeTaskTargets != null) AutomationStore.deleteActiveTaskImageTarget(this, target.id)
+                            else AutomationStore.deleteImageTarget(this, target.id)
                             showModeSettingsPanel(AutomationMode.IMAGE)
                         })
                         content.addView(row)
@@ -447,7 +449,9 @@ class AutoClickService : AccessibilityService() {
                                 if (offsetX == null || offsetY == null) {
                                     Toast.makeText(this, "点击偏移必须填写整数", Toast.LENGTH_SHORT).show()
                                 } else {
-                                    saveImageTargetOffset(target.id, offsetX, offsetY)
+                                    if (activeTaskTargets != null) {
+                                        AutomationStore.saveActiveTaskImageTargetClickOffset(this, target.id, offsetX, offsetY)
+                                    } else saveImageTargetOffset(target.id, offsetX, offsetY)
                                     showModeSettingsPanel(AutomationMode.IMAGE)
                                 }
                             },
@@ -531,8 +535,10 @@ class AutoClickService : AccessibilityService() {
                 showOverlayDialog(dialog)
             })
         }
-        val taskNameInput = panelInput("")
-        taskNameInput.hint = "输入任务名称"
+        val taskNameInput = panelInput("").apply {
+            hint = "输入任务名称"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        }
         content.addView(taskNameInput)
         content.addView(panelButton("保存当前任务") {
             val taskName = taskNameInput.text.toString().trim()
@@ -582,9 +588,6 @@ class AutoClickService : AccessibilityService() {
             content.addView(taskRow)
         }
 
-        content.addView(panelButton("保存设置") {
-            savePanelSettings(mode, intervalInput, jitterInput, countInput)
-        })
         content.addView(panelButton(if (running) "■ 停止任务" else "▶ 保存并开始") {
             if (savePanelSettings(mode, intervalInput, jitterInput, countInput)) {
                 if (running) stopAutomation() else startAutomation()
@@ -1871,7 +1874,9 @@ class AutoClickService : AccessibilityService() {
             val selected = runCatching { Bitmap.createBitmap(bitmap, left, top, width, height) }.getOrNull()
             removeCaptureOverlay()
             if (selected != null && selected.width >= 8 && selected.height >= 8) {
-                val saved = AutomationStore.addImageTarget(this, selected)
+                val saved = if (returnMode == AutomationMode.IMAGE && AutomationStore.activeTaskName(this).isNotBlank()) {
+                    AutomationStore.addImageTargetToActiveTask(this, selected)
+                } else AutomationStore.addImageTarget(this, selected)
                 selected.recycle()
                 onTargetSaved?.invoke(saved)
                 Toast.makeText(
