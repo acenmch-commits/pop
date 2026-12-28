@@ -431,39 +431,31 @@ class AutoClickService : AccessibilityService() {
                         )
                         if (activeTaskTargets != null) {
                             row.addView(panelButton(if (galleryTarget.id in assignedIds) "移出任务" else "添加到任务") {
-                                val changed = if (galleryTarget.id in assignedIds) {
-                                    AutomationStore.removeImageTargetFromActiveTask(this, galleryTarget.id)
-                                } else {
-                                    AutomationStore.addImageTargetToActiveTask(this, galleryTarget)
+                                val updateReference = {
+                                    val changed = if (galleryTarget.id in assignedIds) {
+                                        AutomationStore.removeImageTargetFromActiveTask(this, galleryTarget.id)
+                                    } else AutomationStore.addImageTargetToActiveTask(this, galleryTarget)
+                                    if (!changed) Toast.makeText(this, "任务图片关联更新失败", Toast.LENGTH_SHORT).show()
+                                    showModeSettingsPanel(AutomationMode.IMAGE)
                                 }
-                                if (!changed) Toast.makeText(this, "任务图片关联更新失败", Toast.LENGTH_SHORT).show()
-                                showModeSettingsPanel(AutomationMode.IMAGE)
+                                if (galleryTarget.id in assignedIds) {
+                                    confirmDestructiveAction("移出识别图片", "只会移除当前任务对“${galleryTarget.name}”的引用，不会删除图库原图。", updateReference)
+                                } else updateReference()
                             })
                         } else {
                             row.addView(panelText("图库", 10f, false))
                         }
                         content.addView(row)
                         if (galleryTarget.id in assignedIds) {
-                            val offsetRow = LinearLayout(this).apply {
-                                orientation = LinearLayout.HORIZONTAL
-                                gravity = Gravity.CENTER_VERTICAL
-                            }
-                            offsetRow.addView(panelText("本任务点击偏移(px)", 10f, false))
-                            val offsetXInput = panelSignedInput(target.clickOffsetX.toString()).apply { hint = "X" }
-                            val offsetYInput = panelSignedInput(target.clickOffsetY.toString()).apply { hint = "Y" }
-                            offsetRow.addView(offsetXInput, LinearLayout.LayoutParams(0, dp(40), 1f))
-                            offsetRow.addView(offsetYInput, LinearLayout.LayoutParams(0, dp(40), 1f))
-                            offsetRow.addView(panelButton("应用") {
-                                val ox = offsetXInput.text.toString().trim().toIntOrNull()
-                                val oy = offsetYInput.text.toString().trim().toIntOrNull()
-                                if (ox == null || oy == null) {
-                                    Toast.makeText(this, "点击偏移必须填写整数", Toast.LENGTH_SHORT).show()
-                                } else if (AutomationStore.saveActiveTaskImageTargetClickOffset(this, galleryTarget.id, ox, oy)) {
-                                    Toast.makeText(this, "当前任务点击偏移已更新", Toast.LENGTH_SHORT).show()
-                                    showModeSettingsPanel(AutomationMode.IMAGE)
-                                } else Toast.makeText(this, "偏移保存失败", Toast.LENGTH_SHORT).show()
+                            content.addView(panelText("当前点击偏移：${target.clickOffsetX}, ${target.clickOffsetY} px（相对图片中心）", 10f, false))
+                            content.addView(panelButton("放大图片并选择点击位置 / 图片外微调") {
+                                showImageClickPositionEditor(target, target.clickOffsetX, target.clickOffsetY) { ox, oy ->
+                                    if (AutomationStore.saveActiveTaskImageTargetClickOffset(this, galleryTarget.id, ox, oy)) {
+                                        Toast.makeText(this, "点击位置已保存", Toast.LENGTH_SHORT).show()
+                                        showModeSettingsPanel(AutomationMode.IMAGE)
+                                    } else Toast.makeText(this, "点击位置保存失败", Toast.LENGTH_SHORT).show()
+                                }
                             })
-                            content.addView(offsetRow)
                         }
                     }
                     val swipeEnabled = AutomationStore.imageNoMatchUpSwipeEnabled(this)
@@ -577,13 +569,12 @@ class AutoClickService : AccessibilityService() {
                 }
             }, LinearLayout.LayoutParams(0, -2, 1f))
             taskRow.addView(panelButton("删除") {
-                if (running) {
-                    Toast.makeText(this, "请先停止当前任务再删除", Toast.LENGTH_SHORT).show()
-                } else if (AutomationStore.deleteTaskProfile(this, profile.name)) {
-                    Toast.makeText(this, "已删除任务：" + profile.name, Toast.LENGTH_SHORT).show()
-                    showModeSettingsPanel(mode)
-                } else {
-                    Toast.makeText(this, "删除失败", Toast.LENGTH_SHORT).show()
+                if (running) Toast.makeText(this, "请先停止当前任务再删除", Toast.LENGTH_SHORT).show()
+                else confirmDestructiveAction("删除任务", "确定永久删除任务“${profile.name}”吗？此操作无法撤销。") {
+                    if (AutomationStore.deleteTaskProfile(this, profile.name)) {
+                        Toast.makeText(this, "已删除任务：" + profile.name, Toast.LENGTH_SHORT).show()
+                        showModeSettingsPanel(mode)
+                    } else Toast.makeText(this, "删除失败", Toast.LENGTH_SHORT).show()
                 }
             })
             content.addView(taskRow)
@@ -647,9 +638,13 @@ class AutoClickService : AccessibilityService() {
                 }
             }, LinearLayout.LayoutParams(0, -2, 0.55f))
             controls.addView(panelButton("删除") {
-                flowEditorNodes.removeAt(index)
-                persistFlowNodes()
-                renderFlowEditor()
+                confirmDestructiveAction("删除流程步骤", "确定删除第 ${index + 1} 步吗？") {
+                    if (index in flowEditorNodes.indices) {
+                        flowEditorNodes.removeAt(index)
+                        persistFlowNodes()
+                        renderFlowEditor()
+                    }
+                }
             }, LinearLayout.LayoutParams(0, -2, 0.8f))
             card.addView(controls)
             content.addView(card)
@@ -681,9 +676,11 @@ class AutoClickService : AccessibilityService() {
                 Toast.makeText(this, "已载入流程：" + name, Toast.LENGTH_SHORT).show()
             }, LinearLayout.LayoutParams(0, -2, 1f))
             row.addView(panelButton("删除") {
-                if (FlowStore.deleteProfile(this, name)) {
-                    Toast.makeText(this, "已删除：" + name, Toast.LENGTH_SHORT).show()
-                    renderFlowEditor()
+                confirmDestructiveAction("删除流程任务", "确定永久删除流程任务“$name”吗？此操作无法撤销。") {
+                    if (FlowStore.deleteProfile(this, name)) {
+                        Toast.makeText(this, "已删除：" + name, Toast.LENGTH_SHORT).show()
+                        renderFlowEditor()
+                    }
                 }
             })
             content.addView(row)
@@ -836,6 +833,10 @@ class AutoClickService : AccessibilityService() {
         var stepDelay: EditText? = null
         var preClickDelay: EditText? = null
         var offsetX: EditText? = null; var offsetY: EditText? = null; var trueStep: EditText? = null; var falseStep: EditText? = null
+        var selectedOffsetX = old.offsetX
+        var selectedOffsetY = old.offsetY
+        var selectedClickX = old.x
+        var selectedClickY = old.y
         var selectedTargetIds = old.targetIds.ifEmpty { listOf(old.targetId).filter(String::isNotBlank) }.toMutableList()
         var noMatchUpSwipe = old.noMatchUpSwipe
         var waitForClickCompletion = old.waitForClickCompletion
@@ -843,8 +844,11 @@ class AutoClickService : AccessibilityService() {
         stepDelay = field("本步骤完成后的延迟（毫秒，0 = 不延迟）", old.delayMs.toString())
         when (old.action) {
             FlowAction.CLICK -> {
-                x = field("点击 X 坐标", old.x.toInt().toString(), true)
-                y = field("点击 Y 坐标", old.y.toInt().toString(), true)
+                form.addView(panelText("当前点击位置：${old.x.toInt()}, ${old.y.toInt()}", 11f, false))
+                form.addView(panelButton("显示悬浮定位按钮，拖动到点击位置") {
+                    editDialog?.dismiss()
+                    beginFlowClickPointSelection(index, old)
+                })
                 repeats = field("连续点击次数", old.repeatCount.toString())
                 duration = field("单次按压时长（毫秒）", old.durationMs.toString())
             }
@@ -919,8 +923,18 @@ class AutoClickService : AccessibilityService() {
                 threshold = field("识别阈值（0.50～0.99，越高越严格）", old.threshold.toString())
                 if (old.action == FlowAction.IMAGE_CLICK) {
                     preClickDelay = field("识别到图片后、点击前的延时（毫秒，0 = 立即点击）", old.preClickDelayMs.toString())
-                    offsetX = field("点击偏移 X（相对匹配目标中心）", old.offsetX.toString(), true)
-                    offsetY = field("点击偏移 Y（相对匹配目标中心）", old.offsetY.toString(), true)
+                    selectedOffsetX = old.offsetX
+                    selectedOffsetY = old.offsetY
+                    form.addView(panelText("当前点击偏移：${selectedOffsetX}, ${selectedOffsetY} px（相对识别图片中心）", 11f, false))
+                    form.addView(panelButton("放大识别图片并选择点击位置 / 图片外微调") {
+                        val target = targets.firstOrNull { it.id in selectedTargetIds }
+                        if (target == null) Toast.makeText(this, "请先选择识别图片", Toast.LENGTH_SHORT).show()
+                        else showImageClickPositionEditor(target, selectedOffsetX, selectedOffsetY) { ox, oy ->
+                            selectedOffsetX = ox
+                            selectedOffsetY = oy
+                            Toast.makeText(this, "已选择点击偏移：$ox, $oy", Toast.LENGTH_SHORT).show()
+                        }
+                    })
                     lateinit var waitButton: Button
                     waitButton = panelButton(if (waitForClickCompletion) "等待图像出现并点击后再执行下一步：开启 ✓" else "等待图像出现并点击后再执行下一步：关闭") {
                         waitForClickCompletion = !waitForClickCompletion
@@ -951,7 +965,9 @@ class AutoClickService : AccessibilityService() {
                 fun lv(input: EditText?, fallback: Long) = input?.text?.toString()?.toLongOrNull() ?: fallback
                 val targets = AutomationStore.loadImageTargets(this)
                 val updated = old.copy(
-                    x = fv(x, old.x), y = fv(y, old.y), x2 = fv(x2, old.x2), y2 = fv(y2, old.y2),
+                    x = if (old.action == FlowAction.CLICK) selectedClickX else fv(x, old.x),
+                    y = if (old.action == FlowAction.CLICK) selectedClickY else fv(y, old.y),
+                    x2 = fv(x2, old.x2), y2 = fv(y2, old.y2),
                     durationMs = lv(duration, old.durationMs).coerceIn(40L, 600_000L),
                     repeatCount = iv(repeats, old.repeatCount).coerceIn(1, 10_000),
                     threshold = fv(threshold, old.threshold).coerceIn(0.5f, 0.99f),
@@ -961,8 +977,8 @@ class AutoClickService : AccessibilityService() {
                     waitForClickCompletion = waitForClickCompletion,
                     delayMs = lv(stepDelay, old.delayMs).coerceIn(0L, 600_000L),
                     preClickDelayMs = lv(preClickDelay, old.preClickDelayMs).coerceIn(0L, 600_000L),
-                    offsetX = iv(offsetX, old.offsetX).coerceIn(-10000, 10000),
-                    offsetY = iv(offsetY, old.offsetY).coerceIn(-10000, 10000),
+                    offsetX = selectedOffsetX.coerceIn(-10000, 10000),
+                    offsetY = selectedOffsetY.coerceIn(-10000, 10000),
                     trueStep = iv(trueStep, old.trueStep).coerceAtLeast(0),
                     falseStep = iv(falseStep, old.falseStep).coerceAtLeast(0)
                 )
@@ -1025,6 +1041,128 @@ class AutoClickService : AccessibilityService() {
         val dialog = AlertDialog.Builder(this).setTitle(target.name)
             .setView(ScrollView(this).apply { addView(image, ViewGroup.LayoutParams(maxWidth, maxHeight)) })
             .setPositiveButton("关闭", null).create()
+        dialog.setOnDismissListener { bitmap.recycle() }
+        showOverlayDialog(dialog)
+    }
+
+    private fun confirmDestructiveAction(title: String, message: String, onConfirm: () -> Unit) {
+        val dialog = AlertDialog.Builder(this).setTitle(title).setMessage(message)
+            .setNegativeButton("取消", null).setPositiveButton("确认", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                dialog.dismiss()
+                onConfirm()
+            }
+        }
+        showOverlayDialog(dialog)
+    }
+
+    private fun beginFlowClickPointSelection(index: Int, old: FlowNode) {
+        removeCaptureOverlay()
+        val root = FrameLayout(this).apply { setBackgroundColor(Color.TRANSPARENT) }
+        val toolbar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            background = rounded(Color.rgb(29, 39, 60), 10)
+        }
+        toolbar.addView(panelText("拖动定位按钮到要点击的位置", 12f, true), LinearLayout.LayoutParams(0, -2, 1f))
+        toolbar.addView(panelButton("取消") { removeCaptureOverlay(); editFlowNode(index, old) })
+        val marker = TextView(this).apply {
+            text = "✥ 拖动定位"
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = rounded(Color.rgb(30, 130, 230), 24)
+            elevation = dp(8).toFloat()
+        }
+        toolbar.addView(panelButton("确定") {
+            val lp = marker.layoutParams as FrameLayout.LayoutParams
+            val px = (lp.leftMargin + dp(48)).toFloat()
+            val py = (lp.topMargin + dp(25)).toFloat()
+            removeCaptureOverlay()
+            editFlowNode(index, old.copy(x = px, y = py))
+            Toast.makeText(this, "点击位置已设置：${px.toInt()}, ${py.toInt()}", Toast.LENGTH_SHORT).show()
+        })
+        root.addView(toolbar, FrameLayout.LayoutParams(-1, dp(52), Gravity.TOP))
+        val (screenW, screenH) = realScreenSize()
+        val markerLp = FrameLayout.LayoutParams(dp(96), dp(50)).apply {
+            leftMargin = ((old.x.takeIf { it > 0f } ?: screenW / 2f).toInt() - dp(48)).coerceIn(0, (screenW - dp(96)).coerceAtLeast(0))
+            topMargin = ((old.y.takeIf { it > 0f } ?: screenH / 2f).toInt() - dp(25)).coerceIn(dp(58), (screenH - dp(50)).coerceAtLeast(dp(58)))
+        }
+        marker.setOnTouchListener { view, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> true
+                MotionEvent.ACTION_MOVE -> {
+                    val lp = view.layoutParams as FrameLayout.LayoutParams
+                    lp.leftMargin = (event.rawX.toInt() - dp(48)).coerceIn(0, (screenW - dp(96)).coerceAtLeast(0))
+                    lp.topMargin = (event.rawY.toInt() - dp(25)).coerceIn(dp(58), (screenH - dp(50)).coerceAtLeast(dp(58)))
+                    view.layoutParams = lp
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> true
+                else -> true
+            }
+        }
+        root.addView(marker, markerLp)
+        captureOverlay = root
+        runCatching { windowManager?.addView(root, fullScreenOverlayParams()) }
+            .onFailure {
+                captureOverlay = null
+                Toast.makeText(this, "无法启动悬浮定位", Toast.LENGTH_SHORT).show()
+                editFlowNode(index, old)
+            }
+    }
+
+    private fun showImageClickPositionEditor(
+        target: ImageTarget,
+        initialX: Int,
+        initialY: Int,
+        onSave: (Int, Int) -> Unit
+    ) {
+        val bitmap = AutomationStore.loadImageTarget(this, target) ?: run {
+            Toast.makeText(this, "识别图片读取失败", Toast.LENGTH_SHORT).show()
+            return
+        }
+        var offsetX = initialX
+        var offsetY = initialY
+        var step = 10
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(4)) }
+        val preview = ImageClickPositionView(this, bitmap, offsetX, offsetY) { x, y -> offsetX = x; offsetY = y }
+        val previewHeight = (resources.displayMetrics.heightPixels * 0.34f).toInt().coerceIn(dp(180), dp(320))
+        root.addView(preview, LinearLayout.LayoutParams(-1, previewHeight))
+        val offsetLabel = panelText("", 12f, true)
+        fun refresh() { offsetLabel.text = "相对图片中心：X ${offsetX}px，Y ${offsetY}px"; preview.setOffset(offsetX, offsetY) }
+        refresh()
+        root.addView(offsetLabel)
+        root.addView(panelText("图片内：点击放大图片直接选点。图片外：使用方向按钮微调，不必输入坐标。", 10f, false))
+        val stepRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        stepRow.addView(panelText("微调步长", 11f, false), LinearLayout.LayoutParams(0, -2, 1f))
+        stepRow.addView(panelButton("步长：10px") {
+            step = when (step) { 10 -> 50; 50 -> 100; else -> 10 }
+            (it as Button).text = "步长：${step}px"
+        })
+        root.addView(stepRow)
+        fun adjust(dx: Int, dy: Int) {
+            offsetX = (offsetX + dx * step).coerceIn(-10000, 10000)
+            offsetY = (offsetY + dy * step).coerceIn(-10000, 10000)
+            refresh()
+        }
+        val arrows = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        arrows.addView(panelButton("←") { adjust(-1, 0) })
+        arrows.addView(panelButton("↑") { adjust(0, -1) })
+        arrows.addView(panelButton("↓") { adjust(0, 1) })
+        arrows.addView(panelButton("→") { adjust(1, 0) })
+        root.addView(arrows)
+        val dialog = AlertDialog.Builder(this).setTitle("设置“${target.name}”的点击位置")
+            .setView(ScrollView(this).apply { addView(root) })
+            .setNegativeButton("取消", null).setPositiveButton("保存", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                dialog.dismiss()
+                onSave(offsetX, offsetY)
+            }
+        }
         dialog.setOnDismissListener { bitmap.recycle() }
         showOverlayDialog(dialog)
     }
@@ -2121,12 +2259,16 @@ class AutoClickService : AccessibilityService() {
         toolbar.addView(recordingStatus)
         val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         controls.addView(panelButton("撤销") {
-            if (recordingPoints.isNotEmpty()) recordingPoints.removeAt(recordingPoints.lastIndex)
-            recordingStatus?.text = "已记录 " + recordingPoints.size + " 个点位"
+            if (recordingPoints.isNotEmpty()) confirmDestructiveAction("撤销最后一个点位", "确定移除刚刚记录的最后一个点位吗？") {
+                if (recordingPoints.isNotEmpty()) recordingPoints.removeAt(recordingPoints.lastIndex)
+                recordingStatus?.text = "已记录 " + recordingPoints.size + " 个点位"
+            }
         }, LinearLayout.LayoutParams(0, -2, 1f))
         controls.addView(panelButton("清空") {
-            recordingPoints.clear()
-            recordingStatus?.text = "已记录 0 个点位"
+            if (recordingPoints.isNotEmpty()) confirmDestructiveAction("清空已录制点位", "确定清空当前录制的 ${recordingPoints.size} 个点位吗？") {
+                recordingPoints.clear()
+                recordingStatus?.text = "已记录 0 个点位"
+            }
         }, LinearLayout.LayoutParams(0, -2, 1f))
         controls.addView(panelButton("完成") {
             AutomationStore.saveSteps(this, recordingPoints)
@@ -2279,6 +2421,54 @@ class AutoClickService : AccessibilityService() {
 
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density).toInt()
+
+    private class ImageClickPositionView(
+        context: Context,
+        private val bitmap: Bitmap,
+        initialX: Int,
+        initialY: Int,
+        private val onPositionChanged: (Int, Int) -> Unit
+    ) : View(context) {
+        private val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        private val markerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(255, 70, 70)
+            strokeWidth = 4f
+            style = Paint.Style.STROKE
+        }
+        private var offsetX = initialX
+        private var offsetY = initialY
+        private val imageRect = RectF()
+        fun setOffset(x: Int, y: Int) { offsetX = x; offsetY = y; invalidate() }
+        override fun onDraw(canvas: android.graphics.Canvas) {
+            super.onDraw(canvas)
+            canvas.drawColor(Color.rgb(245, 247, 250))
+            val scale = minOf(width.toFloat() / bitmap.width, height.toFloat() / bitmap.height)
+            val w = bitmap.width * scale
+            val h = bitmap.height * scale
+            val left = (width - w) / 2f
+            val top = (height - h) / 2f
+            imageRect.set(left, top, left + w, top + h)
+            canvas.drawBitmap(bitmap, null, imageRect, imagePaint)
+            val cx = imageRect.centerX() + offsetX * scale
+            val cy = imageRect.centerY() + offsetY * scale
+            canvas.drawCircle(cx, cy, dp(9).toFloat(), markerPaint)
+            canvas.drawLine(cx - dp(15), cy, cx + dp(15), cy, markerPaint)
+            canvas.drawLine(cx, cy - dp(15), cx, cy + dp(15), markerPaint)
+        }
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (event.action == MotionEvent.ACTION_UP && imageRect.contains(event.x, event.y)) {
+                val scale = imageRect.width() / bitmap.width
+                if (scale > 0f) {
+                    offsetX = ((event.x - imageRect.centerX()) / scale).toInt()
+                    offsetY = ((event.y - imageRect.centerY()) / scale).toInt()
+                    onPositionChanged(offsetX, offsetY)
+                    invalidate()
+                }
+            }
+            return true
+        }
+        private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+    }
 
     private class CropSelectionView(
         context: Context,
