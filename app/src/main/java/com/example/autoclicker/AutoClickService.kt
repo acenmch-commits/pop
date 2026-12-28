@@ -1466,7 +1466,12 @@ class AutoClickService : AccessibilityService() {
         val x = screenWidth / 2f
         val startY = (screenHeight * 0.72f).coerceIn(0f, (screenHeight - 1).coerceAtLeast(0).toFloat())
         val endY = (screenHeight * 0.32f).coerceIn(0f, (screenHeight - 1).coerceAtLeast(0).toFloat())
-        dispatchFlowGesture(x, startY, x, endY, 420L, generation, onGestureCompleted = onCompleted)
+        // Wait for the swipe animation to settle before taking the next screenshot.
+        dispatchFlowGesture(x, startY, x, endY, 420L, generation) {
+            handler.postDelayed({
+                if (isRunActive(generation)) onCompleted()
+            }, 300L)
+        }
     }
 
     private fun evaluateFlowImageNode(node: FlowNode, generation: Int) {
@@ -1521,9 +1526,11 @@ class AutoClickService : AccessibilityService() {
                                     stopAutomation()
                                     Toast.makeText(this, "循环状态异常，流程已停止", Toast.LENGTH_LONG).show()
                                 } else if (matched) {
+                                    // A matching image at LOOP_END exits this loop immediately,
+                                    // regardless of the configured repeat count.
                                     flowLoopStack.removeLast()
                                     flowIndex++
-                                    executeFlowNode(generation)
+                                    scheduleFlowNext(node, generation)
                                 } else {
                                     advanceFlowLoop(frame, generation, node)
                                 }
@@ -1858,7 +1865,8 @@ class AutoClickService : AccessibilityService() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
                 if (!isRunActive(generation)) return
                 consecutiveGestureCancellations = 0
-                scheduleImageCheck(nextDelay(), generation)
+                // Allow the refreshed screen/scroll animation to settle before matching again.
+                scheduleImageCheck(nextDelay() + 300L, generation)
             }
 
             override fun onCancelled(gestureDescription: GestureDescription?) {
