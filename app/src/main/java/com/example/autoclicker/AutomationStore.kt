@@ -540,19 +540,6 @@ object AutomationStore {
         return saveImageTargets(context, updated)
     }
 
-    fun deleteImageTarget(context: Context, targetId: String): Boolean {
-        val targets = loadImageTargets(context)
-        val target = targets.firstOrNull { it.id == targetId } ?: return false
-        val saved = saveImageTargets(context, targets.filterNot { it.id == targetId })
-        if (saved) {
-            val stillReferenced = taskProfiles(context).any { profile ->
-                profile.imageTargets.any { it.id == targetId }
-            } || FlowStore.referencedImageTargets(context).any { it.id == targetId }
-            if (!stillReferenced) File(context.filesDir, target.fileName).delete()
-        }
-        return saved
-    }
-
     fun imageNoMatchUpSwipeEnabled(context: Context): Boolean =
         prefs(context).getBoolean(KEY_IMAGE_NO_MATCH_SWIPE, false)
 
