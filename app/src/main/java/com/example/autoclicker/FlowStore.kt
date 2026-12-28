@@ -102,6 +102,16 @@ object FlowStore {
         }.distinctBy { it.id }
     }
 
+    fun activeProfileImageTargets(context: Context): List<ImageTarget> {
+        val name = activeProfileName(context)
+        if (name.isBlank()) return currentImageTargets(context)
+        val array = runCatching { JSONArray(prefs(context).getString(PROFILES, "[]") ?: "[]") }.getOrNull()
+            ?: return currentImageTargets(context)
+        val item = (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+            .firstOrNull { it.optString("name").equals(name, true) }
+        return decodeTargets(item?.optJSONArray("imageTargets")?.toString() ?: "[]")
+    }
+
     fun referencedImageTargets(context: Context): List<ImageTarget> =
         (currentImageTargets(context) + profileImageTargets(context)).distinctBy { it.id }
 
