@@ -300,6 +300,10 @@ object AutomationStore {
     }
 
     fun addImageTarget(context: Context, bitmap: Bitmap, requestedName: String? = null): ImageTarget? {
+        // Load/recover the existing gallery BEFORE writing the new PNG.
+        // Otherwise loadImageTargets() sees the just-written file as an orphan
+        // and creates a duplicate entry named "恢复的识别目标".
+        val existing = loadImageTargets(context).toMutableList()
         val id = UUID.randomUUID().toString()
         val fileName = "pop_target_" + id + ".png"
         return try {
@@ -312,7 +316,6 @@ object AutomationStore {
                 return null
             }
 
-            val existing = loadImageTargets(context).toMutableList()
             val targetName = requestedName?.takeIf { it.isNotBlank() }
                 ?: "识别目标 " + (existing.size + 1)
             val target = ImageTarget(id, targetName, fileName)
@@ -357,7 +360,7 @@ object AutomationStore {
 
         // Recover only orphaned screenshots. Files referenced by saved tasks/flows
         // remain private snapshots and must not reappear in the editable gallery.
-        val recovered = recoverImageTargetsFromDisk(context, result)
+        val recovered = recoverImageTargetsFromDisk(context, result).distinctBy { it.id }
         if (recovered.isNotEmpty()) {
             if (recovered != result) saveImageTargets(context, recovered)
             return recovered
