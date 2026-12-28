@@ -1141,7 +1141,7 @@ class AutoClickService : AccessibilityService() {
         stepRow.addView(panelText("微调步长", 11f, false), LinearLayout.LayoutParams(0, -2, 1f))
         lateinit var stepButton: Button
         stepButton = panelButton("步长：10px") {
-            step = when (step) { 10 -> 50; 50 -> 100; else -> 10 }
+            step = when (step) { 1 -> 10; 10 -> 50; 50 -> 100; else -> 1 }
             stepButton.text = "步长：${step}px"
         }
         stepRow.addView(stepButton)
@@ -2282,9 +2282,14 @@ class AutoClickService : AccessibilityService() {
             reopenSettingsForMode(AutomationMode.SEQUENCE)
         }, LinearLayout.LayoutParams(0, -2, 1f))
         controls.addView(panelButton("取消") {
-            recordingPoints.clear()
-            removeCaptureOverlay()
-            reopenSettingsForMode(AutomationMode.SEQUENCE)
+            val cancelRecording = {
+                recordingPoints.clear()
+                removeCaptureOverlay()
+                reopenSettingsForMode(AutomationMode.SEQUENCE)
+            }
+            if (recordingPoints.isNotEmpty()) {
+                confirmDestructiveAction("放弃本次录制", "当前有 ${recordingPoints.size} 个未保存点位，确定全部放弃吗？", cancelRecording)
+            } else cancelRecording()
         }, LinearLayout.LayoutParams(0, -2, 1f))
         toolbar.addView(controls)
         root.addView(toolbar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
