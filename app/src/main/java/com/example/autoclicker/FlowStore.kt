@@ -24,6 +24,7 @@ data class FlowNode(
     val repeatCount: Int = 2,
     val loopId: String = "",
     val targetIds: List<String> = if (targetId.isBlank()) emptyList() else listOf(targetId),
+    val targetOffsets: Map<String, Pair<Int, Int>> = emptyMap(),
     val noMatchUpSwipe: Boolean = false,
     val waitForClickCompletion: Boolean = true,
     val delayMs: Long = 0L,
@@ -37,7 +38,13 @@ data class FlowNode(
         put("offsetX", offsetX); put("offsetY", offsetY)
         put("threshold", threshold.toDouble()); put("trueStep", trueStep)
         put("falseStep", falseStep); put("repeatCount", repeatCount); put("loopId", loopId)
-        put("targetIds", JSONArray(targetIds.distinct())); put("noMatchUpSwipe", noMatchUpSwipe)
+        put("targetIds", JSONArray(targetIds.distinct()))
+        put("targetOffsets", JSONObject().apply {
+            targetOffsets.forEach { (targetKey, offset) ->
+                put(targetKey, JSONObject().apply { put("x", offset.first); put("y", offset.second) })
+            }
+        })
+        put("noMatchUpSwipe", noMatchUpSwipe)
         put("waitForClickCompletion", waitForClickCompletion); put("delayMs", delayMs)
         put("preClickDelayMs", preClickDelayMs)
     }
@@ -238,7 +245,17 @@ object FlowStore {
                     falseStep = item.optInt("falseStep", 0).coerceAtLeast(0),
                     repeatCount = item.optInt("repeatCount", 2).coerceIn(1, 10_000),
                     loopId = item.optString("loopId"),
-                    targetIds = if (item.has("targetIds")) {
+                    targetOffsets = item.optJSONObject("targetOffsets")?.let { offsets ->
+                         buildMap {
+                             val keys = offsets.keys()
+                             while (keys.hasNext()) {
+                                 val key = keys.next()
+                                 val value = offsets.optJSONObject(key) ?: continue
+                                 put(key, value.optInt("x", 0).coerceIn(-10000, 10000) to value.optInt("y", 0).coerceIn(-10000, 10000))
+                             }
+                         }
+                     } ?: emptyMap(),
+                     targetIds = if (item.has("targetIds")) {
                         item.optJSONArray("targetIds")?.let { ids ->
                             buildList { for (j in 0 until ids.length()) ids.optString(j).takeIf { it.isNotBlank() }?.let { add(it) } }
                         } ?: emptyList()
