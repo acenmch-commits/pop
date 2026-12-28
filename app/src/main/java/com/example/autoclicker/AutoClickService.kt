@@ -668,10 +668,18 @@ class AutoClickService : AccessibilityService() {
         FlowStore.profiles(this).forEach { (name, nodes) ->
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             row.addView(panelButton((if (FlowStore.activeProfileName(this).equals(name, true)) "✓ 当前：" else "载入：") + name + "（" + nodes.size + "步）") {
+                // Save the task being left before replacing the editor contents.
+                // This keeps all accepted edits in task 1 when switching to task 2.
+                if (!persistFlowNodes()) {
+                    Toast.makeText(this, "当前流程自动保存失败，未切换任务", Toast.LENGTH_LONG).show()
+                    return@panelButton
+                }
+                if (!FlowStore.applyProfile(this, name)) {
+                    Toast.makeText(this, "目标流程载入失败，当前任务未切换", Toast.LENGTH_LONG).show()
+                    return@panelButton
+                }
                 flowEditorNodes.clear()
-                flowEditorNodes.addAll(nodes)
-                FlowStore.applyProfile(this, name)
-                FlowStore.setActiveProfileName(this, name)
+                flowEditorNodes.addAll(FlowStore.loadCurrent(this))
                 renderFlowEditor()
                 Toast.makeText(this, "已载入流程：" + name, Toast.LENGTH_SHORT).show()
             }, LinearLayout.LayoutParams(0, -2, 1f))
@@ -761,7 +769,18 @@ class AutoClickService : AccessibilityService() {
         showOverlayDialog(dialog)
     }
 
-    private fun persistFlowNodes(): Boolean = FlowStore.saveCurrent(this, flowEditorNodes)
+    private fun persistFlowNodes(): Boolean {
+        val targets = AutomationStore.loadAvailableImageTargets(this)
+        if (!FlowStore.saveCurrent(this, flowEditorNodes, targets)) return false
+
+        // A named task is the durable working copy: every accepted editor change
+        // updates both the current draft and its active named profile immediately.
+        val activeName = FlowStore.activeProfileName(this)
+        if (activeName.isNotBlank() && flowEditorNodes.isNotEmpty()) {
+            if (!FlowStore.saveProfile(this, activeName, flowEditorNodes, targets)) return false
+        }
+        return true
+    }
 
     private fun panelBackArrow(action: () -> Unit) = TextView(this).apply {
         text = "‹"
