@@ -836,6 +836,7 @@ class AutoClickService : AccessibilityService() {
         var selectedOffsetX = old.offsetX
         var selectedOffsetY = old.offsetY
         val selectedTargetOffsets = old.targetOffsets.toMutableMap()
+        var refreshPerTargetOffsets: () -> Unit = {}
         var selectedClickX = old.x
         var selectedClickY = old.y
         var selectedTargetIds = old.targetIds.ifEmpty { listOf(old.targetId).filter(String::isNotBlank) }.toMutableList()
@@ -895,6 +896,7 @@ class AutoClickService : AccessibilityService() {
                                 if (checked) { if (target.id !in selectedTargetIds) selectedTargetIds.add(target.id) }
                                 else selectedTargetIds.remove(target.id)
                                 refreshTargetSummary()
+                                refreshPerTargetOffsets()
                             }
                         }
                         val image = ImageView(this).apply {
@@ -949,6 +951,7 @@ class AutoClickService : AccessibilityService() {
                             perTargetOffsets.addView(row)
                         }
                     }
+                    refreshPerTargetOffsets = { renderPerTargetOffsets() }
                     renderPerTargetOffsets()
                     form.addView(perTargetOffsets)
                     lateinit var waitButton: Button
