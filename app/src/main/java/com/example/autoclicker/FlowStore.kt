@@ -49,7 +49,7 @@ data class FlowNode(
             FlowAction.IMAGE_CLICK -> "$prefix  图片识别点击  " + (targetIds.size.takeIf { it > 0 }?.let { "多图×$it" } ?: targetName)
             FlowAction.IMAGE_IF -> "$prefix  IF 图片识别  " + targetName + " (是→" + trueStep + " / 否→" + falseStep + ")"
             FlowAction.LOOP_START -> "$prefix  循环开始  " + repeatCount + " 次"
-            FlowAction.LOOP_END -> "$prefix  循环结束" + if (targetIds.isNotEmpty()) "（识别到任一图像时退出）" else ""
+            FlowAction.LOOP_END -> "$prefix  循环结束" + if (targetIds.isNotEmpty() || targetId.isNotBlank()) "（识别到任一图像时退出）" else ""
             FlowAction.END -> "$prefix  结束流程"
         }
     }
