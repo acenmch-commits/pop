@@ -401,69 +401,60 @@ class AutoClickService : AccessibilityService() {
                 } else {
                     content.addView(panelButton("＋ 添加识别目标（截屏框选）") { captureAndSelectTemplate() })
                     val activeTaskTargets = AutomationStore.loadImageTargetsForActiveTask(this)
-                    val targets = activeTaskTargets ?: AutomationStore.loadImageTargets(this)
-                    content.addView(panelText((if (activeTaskTargets != null) "当前任务识别目标：" else "已保存识别目标：") + targets.size, 11f, false))
-                    targets.forEachIndexed { index, target ->
+                    val galleryTargets = AutomationStore.loadImageTargets(this)
+                    val assignedIds = activeTaskTargets?.map { it.id }?.toSet().orEmpty()
+                    content.addView(panelText("识别图片库（共 ${galleryTargets.size} 张，图片独立保存，不会因任务取消引用而删除）", 11f, false))
+                    if (activeTaskTargets == null) {
+                        content.addView(panelText("请先新建或载入识别任务，再将图库图片添加到任务。", 10f, false))
+                    } else {
+                        content.addView(panelText("当前任务已关联 ${assignedIds.size} 张图片；点击“添加到任务 / 移出任务”管理调用关系。", 10f, false))
+                    }
+                    galleryTargets.forEachIndexed { index, galleryTarget ->
+                        val target = activeTaskTargets?.firstOrNull { it.id == galleryTarget.id } ?: galleryTarget
                         val row = LinearLayout(this).apply {
                             orientation = LinearLayout.HORIZONTAL
                             gravity = Gravity.CENTER_VERTICAL
                         }
                         row.addView(
-                            panelText((index + 1).toString() + ". " + target.name, 11f, false),
+                            panelText((index + 1).toString() + ". " + galleryTarget.name, 11f, false),
                             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                         )
-                        row.addView(panelButton("删除") {
-                            if (activeTaskTargets != null) AutomationStore.deleteActiveTaskImageTarget(this, target.id)
-                            else AutomationStore.deleteImageTarget(this, target.id)
-                            showModeSettingsPanel(AutomationMode.IMAGE)
-                        })
-                        content.addView(row)
-
-                        val offsetRow = LinearLayout(this).apply {
-                            orientation = LinearLayout.HORIZONTAL
-                            gravity = Gravity.CENTER_VERTICAL
-                        }
-                        offsetRow.addView(panelText("点击偏移(px)", 10f, false))
-                        val offsetXInput = panelSignedInput(target.clickOffsetX.toString()).apply {
-                            hint = "X"
-                        }
-                        val offsetYInput = panelSignedInput(target.clickOffsetY.toString()).apply {
-                            hint = "Y"
-                        }
-                        offsetRow.addView(
-                            offsetXInput,
-                            LinearLayout.LayoutParams(0, dp(40), 1f).apply {
-                                marginStart = dp(4)
-                            }
-                        )
-                        offsetRow.addView(
-                            offsetYInput,
-                            LinearLayout.LayoutParams(0, dp(40), 1f).apply {
-                                marginStart = dp(4)
-                            }
-                        )
-                        offsetRow.addView(
-                            panelButton("保存") {
-                                val offsetX = offsetXInput.text.toString().trim().toIntOrNull()
-                                val offsetY = offsetYInput.text.toString().trim().toIntOrNull()
-                                if (offsetX == null || offsetY == null) {
-                                    Toast.makeText(this, "点击偏移必须填写整数", Toast.LENGTH_SHORT).show()
+                        if (activeTaskTargets != null) {
+                            row.addView(panelButton(if (galleryTarget.id in assignedIds) "移出任务" else "添加到任务") {
+                                val changed = if (galleryTarget.id in assignedIds) {
+                                    AutomationStore.removeImageTargetFromActiveTask(this, galleryTarget.id)
                                 } else {
-                                    if (activeTaskTargets != null) {
-                                        AutomationStore.saveActiveTaskImageTargetClickOffset(this, target.id, offsetX, offsetY)
-                                    } else saveImageTargetOffset(target.id, offsetX, offsetY)
-                                    showModeSettingsPanel(AutomationMode.IMAGE)
+                                    AutomationStore.addImageTargetToActiveTask(this, galleryTarget)
                                 }
-                            },
-                            LinearLayout.LayoutParams(-2, -2).apply {
-                                marginStart = dp(4)
+                                if (!changed) Toast.makeText(this, "任务图片关联更新失败", Toast.LENGTH_SHORT).show()
+                                showModeSettingsPanel(AutomationMode.IMAGE)
+                            })
+                        } else {
+                            row.addView(panelText("图库", 10f, false))
+                        }
+                        content.addView(row)
+                        if (galleryTarget.id in assignedIds) {
+                            val offsetRow = LinearLayout(this).apply {
+                                orientation = LinearLayout.HORIZONTAL
+                                gravity = Gravity.CENTER_VERTICAL
                             }
-                        )
-                        content.addView(offsetRow)
-                        content.addView(panelText(
-                            "相对目标中心：X 正数向右、负数向左；Y 正数向下、负数向上。0,0 即点击目标中心，也可把点击点移到目标框外。",
-                            9f, false
-                        ))
+                            offsetRow.addView(panelText("本任务点击偏移(px)", 10f, false))
+                            val offsetXInput = panelSignedInput(target.clickOffsetX.toString()).apply { hint = "X" }
+                            val offsetYInput = panelSignedInput(target.clickOffsetY.toString()).apply { hint = "Y" }
+                            offsetRow.addView(offsetXInput, LinearLayout.LayoutParams(0, dp(40), 1f))
+                            offsetRow.addView(offsetYInput, LinearLayout.LayoutParams(0, dp(40), 1f))
+                            offsetRow.addView(panelButton("应用") {
+                                val ox = offsetXInput.text.toString().trim().toIntOrNull()
+                                val oy = offsetYInput.text.toString().trim().toIntOrNull()
+                                if (ox == null || oy == null) {
+                                    Toast.makeText(this, "点击偏移必须填写整数", Toast.LENGTH_SHORT).show()
+                                } else if (AutomationStore.saveActiveTaskImageTargetClickOffset(this, galleryTarget.id, ox, oy)) {
+                                    Toast.makeText(this, "当前任务点击偏移已更新", Toast.LENGTH_SHORT).show()
+                                    showModeSettingsPanel(AutomationMode.IMAGE)
+                                } else Toast.makeText(this, "偏移保存失败", Toast.LENGTH_SHORT).show()
+                            })
+                            content.addView(offsetRow)
+                        }
                     }
                     val swipeEnabled = AutomationStore.imageNoMatchUpSwipeEnabled(this)
                     content.addView(panelButton(
@@ -553,7 +544,7 @@ class AutoClickService : AccessibilityService() {
                         AutomationStore.singlePoint(this).first,
                         AutomationStore.singlePoint(this).second,
                         AutomationStore.loadSteps(this),
-                        AutomationStore.loadImageTargetsForActiveTask(this) ?: AutomationStore.loadImageTargets(this)
+                        AutomationStore.loadImageTargetsForActiveTask(this) ?: emptyList()
                     )
                 )
                 Toast.makeText(this, if (saved) "任务已保存" else "任务保存失败", Toast.LENGTH_SHORT).show()
@@ -1874,10 +1865,13 @@ class AutoClickService : AccessibilityService() {
             val selected = runCatching { Bitmap.createBitmap(bitmap, left, top, width, height) }.getOrNull()
             removeCaptureOverlay()
             if (selected != null && selected.width >= 8 && selected.height >= 8) {
-                val saved = if (returnMode == AutomationMode.IMAGE && AutomationStore.activeTaskName(this).isNotBlank()) {
-                    AutomationStore.addImageTargetToActiveTask(this, selected)
-                } else AutomationStore.addImageTarget(this, selected)
+                // A screenshot crop always creates one permanent gallery item.
+                val saved = AutomationStore.addImageTarget(this, selected)
                 selected.recycle()
+                if (saved != null && returnMode == AutomationMode.IMAGE &&
+                    AutomationStore.activeTaskName(this).isNotBlank()) {
+                    AutomationStore.addImageTargetToActiveTask(this, saved)
+                }
                 onTargetSaved?.invoke(saved)
                 Toast.makeText(
                     this,
