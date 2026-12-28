@@ -365,6 +365,8 @@ class AutoClickService : AccessibilityService() {
         header.addView(panelBackArrow { showModeSelectionPanel() })
         header.addView(panelText(title, 15f, true))
         content.addView(header)
+        val activeTaskLabel = AutomationStore.activeTaskName(this).ifBlank { "未命名 / 临时任务" }
+        content.addView(panelText("当前任务：$activeTaskLabel", 12f, true))
 
         when (mode) {
             AutomationMode.SINGLE -> {
@@ -398,7 +400,7 @@ class AutoClickService : AccessibilityService() {
                     content.addView(panelText("图片识别需要 Android 11 或更高版本。", 11f, false))
                 } else {
                     content.addView(panelButton("＋ 添加识别目标（截屏框选）") { captureAndSelectTemplate() })
-                    val targets = AutomationStore.loadImageTargets(this)
+                    val targets = AutomationStore.loadAvailableImageTargets(this)
                     content.addView(panelText("已保存识别目标：" + targets.size, 11f, false))
                     targets.forEachIndexed { index, target ->
                         val row = LinearLayout(this).apply {
@@ -489,6 +491,46 @@ class AutoClickService : AccessibilityService() {
             10f, false
         ))
         content.addView(panelText("已保存任务（包含模式设置、点位、动作序列和识别目标点击偏移）", 10f, false))
+        if (mode == AutomationMode.IMAGE) {
+            content.addView(panelButton("＋ 新增空白识别任务") {
+                val input = panelInput("").apply {
+                    hint = "输入新识别任务名称"
+                    inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                }
+                val dialog = AlertDialog.Builder(this)
+                    .setTitle("新建空白识别任务")
+                    .setMessage("将创建一个不包含任何识别图片的独立任务。之后可在图片识别区域添加目标。")
+                    .setView(input)
+                    .setPositiveButton("创建", null)
+                    .setNegativeButton("取消", null)
+                    .create()
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val name = input.text.toString().trim()
+                        if (name.isBlank()) {
+                            input.error = "请输入任务名称"
+                            return@setOnClickListener
+                        }
+                        val blank = RunTaskProfile(
+                            name, AutomationMode.IMAGE,
+                            AutomationStore.intervalMs(this, AutomationMode.IMAGE),
+                            AutomationStore.randomDelayMs(this, AutomationMode.IMAGE),
+                            AutomationStore.repeatCount(this, AutomationMode.IMAGE),
+                            AutomationStore.imageNoMatchUpSwipeEnabled(this),
+                            imageTargets = emptyList()
+                        )
+                        if (AutomationStore.saveTaskProfile(this, blank)) {
+                            dialog.dismiss()
+                            showModeSettingsPanel(AutomationMode.IMAGE)
+                            Toast.makeText(this, "已创建空白识别任务：$name", Toast.LENGTH_LONG).show()
+                        } else {
+                            input.error = "创建失败，请重试"
+                        }
+                    }
+                }
+                showOverlayDialog(dialog)
+            })
+        }
         val taskNameInput = panelInput("")
         taskNameInput.hint = "输入任务名称"
         content.addView(taskNameInput)
@@ -517,12 +559,12 @@ class AutoClickService : AccessibilityService() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
-            taskRow.addView(panelButton("载入：" + profile.name + "（" + modeLabel(profile.mode) + "）") {
+            taskRow.addView(panelButton((if (AutomationStore.activeTaskName(this).equals(profile.name, true)) "✓ 当前：" else "载入：") + profile.name + "（" + modeLabel(profile.mode) + "）") {
                 if (running) {
                     Toast.makeText(this, "请先停止当前任务再切换", Toast.LENGTH_SHORT).show()
                 } else if (AutomationStore.applyTaskProfile(this, profile)) {
                     showModeSettingsPanel(profile.mode)
-                    Toast.makeText(this, "已载入任务：" + profile.name, Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "✓ 当前任务：" + profile.name, Toast.LENGTH_LONG).show()
                 } else {
                     Toast.makeText(this, "任务切换失败", Toast.LENGTH_SHORT).show()
                 }
@@ -570,6 +612,7 @@ class AutoClickService : AccessibilityService() {
         header.addView(panelBackArrow { persistFlowNodes(); showModeSelectionPanel() })
         header.addView(panelText("流程自动化", 17f, true))
         content.addView(header)
+        content.addView(panelText("当前流程任务：" + FlowStore.activeProfileName(this).ifBlank { "未命名 / 临时流程" }, 12f, true))
         content.addView(panelText("按顺序添加动作；IF 的跳转目标填写步骤编号，0 表示紧接下一步。循环开始与循环结束需成对放置。", 10f, false))
         content.addView(panelText("循环结束可选设置图像条件：识别到任一指定图像时退出循环；未识别到则继续下一轮。图片识别步骤可同时选择多个目标。", 10f, false))
         content.addView(panelText("流程步骤（" + flowEditorNodes.size + "）", 13f, true))
@@ -579,7 +622,7 @@ class AutoClickService : AccessibilityService() {
                 setPadding(dp(8), dp(5), dp(8), dp(5))
                 background = rounded(Color.WHITE, 8)
             }
-            val targetName = AutomationStore.loadImageTargets(this).firstOrNull { it.id == node.targetId }?.name ?: node.targetId
+            val targetName = AutomationStore.loadAvailableImageTargets(this).firstOrNull { it.id == node.targetId }?.name ?: node.targetId
             card.addView(panelText(node.label(index, targetName), 12f, true))
             val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             controls.addView(panelButton("设置") { editFlowNode(index) }, LinearLayout.LayoutParams(0, -2, 1f))
@@ -616,7 +659,7 @@ class AutoClickService : AccessibilityService() {
         content.addView(panelButton("保存为命名任务") {
             val name = nameInput.text.toString().trim()
             if (name.isBlank()) Toast.makeText(this, "请先输入流程名称", Toast.LENGTH_SHORT).show()
-            else if (FlowStore.saveCurrent(this, flowEditorNodes) && FlowStore.saveProfile(this, name, flowEditorNodes)) {
+            else if (FlowStore.saveCurrent(this, flowEditorNodes) && FlowStore.saveProfile(this, name, flowEditorNodes, AutomationStore.loadAvailableImageTargets(this))) {
                 FlowStore.setActiveProfileName(this, name)
                 Toast.makeText(this, "流程任务已保存：" + name, Toast.LENGTH_SHORT).show()
                 renderFlowEditor()
@@ -693,7 +736,7 @@ class AutoClickService : AccessibilityService() {
                         if (name.isBlank()) {
                             Toast.makeText(this, "任务名称不能为空", Toast.LENGTH_SHORT).show()
                         } else if (FlowStore.saveCurrent(this, flowEditorNodes) &&
-                            FlowStore.saveProfile(this, name, flowEditorNodes)) {
+                            FlowStore.saveProfile(this, name, flowEditorNodes, AutomationStore.loadAvailableImageTargets(this))) {
                             flowEditorNodes.clear()
                             FlowStore.saveCurrent(this, emptyList())
                             FlowStore.setActiveProfileName(this, "")
@@ -1165,7 +1208,7 @@ class AutoClickService : AccessibilityService() {
                     Toast.makeText(this, "请先添加并保存流程步骤", Toast.LENGTH_LONG).show()
                     return
                 }
-                val targets = AutomationStore.loadImageTargets(this)
+                val targets = AutomationStore.loadAvailableImageTargets(this)
                 activeImageTargets = targets.mapNotNull { target ->
                     AutomationStore.loadImageTarget(this, target)?.let { target to it }
                 }.toMutableList()
