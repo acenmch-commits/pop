@@ -154,18 +154,15 @@ object AutomationStore {
         prefs(context).edit().putString(KEY_ACTIVE_TASK_NAME, name.trim()).commit()
 
     fun saveTaskProfile(context: Context, profile: RunTaskProfile): Boolean {
-        // Give every saved image task its own physical template files and IDs.
-        // This prevents deleting/editing a target in one task from affecting another.
-        val taskTargets = profile.imageTargets.mapNotNull { source ->
-            val sourceFile = File(context.filesDir, source.fileName)
-            if (!sourceFile.exists() || sourceFile.length() <= 0L) return@mapNotNull null
-            val newId = UUID.randomUUID().toString()
-            val newFileName = "pop_task_${newId}.png"
-            val destination = File(context.filesDir, newFileName)
-            runCatching { sourceFile.copyTo(destination, overwrite = true) }.getOrNull()
-                ?.let { source.copy(id = newId, fileName = newFileName) }
-        }
-        val savedProfile = profile.copy(imageTargets = taskTargets)
+        // Tasks store references to shared gallery images; never clone the image file.
+        val galleryById = loadImageTargets(context).associateBy { it.id }
+        val savedProfile = profile.copy(imageTargets = profile.imageTargets.mapNotNull { reference ->
+            val galleryTarget = galleryById[reference.id] ?: return@mapNotNull null
+            galleryTarget.copy(
+                clickOffsetX = reference.clickOffsetX,
+                clickOffsetY = reference.clickOffsetY
+            )
+        }.distinctBy { it.id })
         val array = JSONArray(prefs(context).getString(KEY_TASK_PROFILES, "[]") ?: "[]")
         val kept = JSONArray()
         for (i in 0 until array.length()) {
@@ -395,8 +392,8 @@ object AutomationStore {
         val metadataById = LinkedHashMap<String, ImageTarget>()
         currentTargets.forEach { metadataById[it.id] = it }
 
-        // Older versions stored a snapshot of target metadata in each task.
-        // Use those snapshots only for recovery, never as the active library.
+        // Saved tasks and flows reference gallery images. Promote any legacy
+        // per-task snapshots into the shared gallery without copying or deleting files.
         val profiles = runCatching {
             JSONArray(prefs(context).getString(KEY_TASK_PROFILES, "[]") ?: "[]")
         }.getOrNull() ?: JSONArray()
@@ -408,33 +405,37 @@ object AutomationStore {
                 val fileName = item.optString("fileName")
                 if (id.isNotBlank() && fileName.isNotBlank() && !metadataById.containsKey(id)) {
                     metadataById[id] = ImageTarget(
-                        id,
-                        item.optString("name", "识别目标").ifBlank { "识别目标" },
-                        fileName,
-                        item.optInt("clickOffsetX", 0),
-                        item.optInt("clickOffsetY", 0)
+                        id, item.optString("name", "识别目标").ifBlank { "识别目标" },
+                        fileName, item.optInt("clickOffsetX", 0), item.optInt("clickOffsetY", 0)
                     )
                 }
             }
         }
+        FlowStore.referencedImageTargets(context).forEach { target ->
+            if (!metadataById.containsKey(target.id)) metadataById[target.id] = target
+        }
 
-        val protectedIds = (metadataById.keys + FlowStore.referencedImageTargets(context).map { it.id }).toSet()
-        val directoryFiles = context.filesDir.listFiles() ?: return currentTargets
         val recovered = currentTargets.toMutableList()
         val knownIds = recovered.mapTo(HashSet()) { it.id }
+        // Every existing referenced image is also a permanent gallery option.
+        metadataById.values.forEach { target ->
+            val file = File(context.filesDir, target.fileName)
+            if (file.exists() && file.length() > 0L && knownIds.add(target.id)) recovered.add(target)
+        }
+        val directoryFiles = context.filesDir.listFiles() ?: return recovered
         for (file in directoryFiles) {
-            if (!file.isFile || !file.name.startsWith("pop_target_") ||
+            if (!file.isFile || !(file.name.startsWith("pop_target_") || file.name.startsWith("pop_task_")) ||
                 !file.name.endsWith(".png") || file.length() <= 0L) continue
-            val idFromName = file.name.removePrefix("pop_target_").removeSuffix(".png")
-            if (idFromName.isBlank() || idFromName in protectedIds || !knownIds.add(idFromName)) continue
-            val metadata = metadataById[idFromName]
-            recovered.add(
-                metadata?.copy(fileName = file.name) ?: ImageTarget(
-                    id = idFromName,
-                    name = "恢复的识别目标 " + (recovered.size + 1),
-                    fileName = file.name
-                )
-            )
+            val idFromName = file.name.substringAfter("pop_").removeSuffix(".png")
+                .removePrefix("target_").removePrefix("task_")
+            val metadata = metadataById.values.firstOrNull { it.fileName == file.name }
+            val id = metadata?.id ?: idFromName
+            if (id.isBlank() || !knownIds.add(id)) continue
+            recovered.add(metadata ?: ImageTarget(
+                id = id,
+                name = "恢复的识别目标 " + (recovered.size + 1),
+                fileName = file.name
+            ))
         }
         return recovered
     }
@@ -473,30 +474,18 @@ object AutomationStore {
         return found && prefs(context).edit().putString(KEY_TASK_PROFILES, array.toString()).commit()
     }
 
-    fun addImageTargetToActiveTask(context: Context, bitmap: Bitmap): ImageTarget? {
-        val current = loadImageTargetsForActiveTask(context) ?: return null
-        val id = UUID.randomUUID().toString()
-        val fileName = "pop_task_${id}.png"
-        val file = File(context.filesDir, fileName)
-        return try {
-            val wrote = FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            if (!wrote || file.length() == 0L) { file.delete(); return null }
-            val target = ImageTarget(id, "识别目标 ${current.size + 1}", fileName)
-            if (!updateActiveTaskTargets(context, current + target)) { file.delete(); return null }
-            target
-        } catch (_: Exception) { file.delete(); null }
+    // Remove only the task's association. The gallery entry and PNG are permanent.
+    fun removeImageTargetFromActiveTask(context: Context, targetId: String): Boolean {
+        val current = loadImageTargetsForActiveTask(context) ?: return false
+        if (current.none { it.id == targetId }) return false
+        return updateActiveTaskTargets(context, current.filterNot { it.id == targetId })
     }
 
-    fun deleteActiveTaskImageTarget(context: Context, targetId: String): Boolean {
+    fun addImageTargetToActiveTask(context: Context, target: ImageTarget): Boolean {
+        val galleryTarget = loadImageTargets(context).firstOrNull { it.id == target.id } ?: return false
         val current = loadImageTargetsForActiveTask(context) ?: return false
-        val target = current.firstOrNull { it.id == targetId } ?: return false
-        val saved = updateActiveTaskTargets(context, current.filterNot { it.id == targetId })
-        if (saved) {
-            val referencedElsewhere = taskProfiles(context).any { it.name != activeTaskName(context) && it.imageTargets.any { t -> t.id == targetId } } ||
-                FlowStore.referencedImageTargets(context).any { it.id == targetId }
-            if (!referencedElsewhere) File(context.filesDir, target.fileName).delete()
-        }
-        return saved
+        if (current.any { it.id == target.id }) return true
+        return updateActiveTaskTargets(context, current + galleryTarget)
     }
 
     fun saveActiveTaskImageTargetClickOffset(context: Context, targetId: String, offsetX: Int, offsetY: Int): Boolean {
