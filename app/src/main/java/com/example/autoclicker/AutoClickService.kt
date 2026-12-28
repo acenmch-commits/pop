@@ -25,6 +25,7 @@ import android.util.DisplayMetrics
 import android.view.accessibility.AccessibilityEvent
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -415,6 +416,15 @@ class AutoClickService : AccessibilityService() {
                             orientation = LinearLayout.HORIZONTAL
                             gravity = Gravity.CENTER_VERTICAL
                         }
+                        val preview = ImageView(this).apply {
+                            layoutParams = LinearLayout.LayoutParams(dp(54), dp(54)).apply { marginEnd = dp(8) }
+                            scaleType = ImageView.ScaleType.CENTER_CROP
+                            setBackgroundColor(Color.rgb(230, 233, 239))
+                            AutomationStore.loadImageTarget(this@AutoClickService, galleryTarget)?.let { setImageBitmap(it) }
+                            contentDescription = "查看大图：" + galleryTarget.name
+                            setOnClickListener { showImageTargetPreview(galleryTarget) }
+                        }
+                        row.addView(preview)
                         row.addView(
                             panelText((index + 1).toString() + ". " + galleryTarget.name, 11f, false),
                             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -826,6 +836,7 @@ class AutoClickService : AccessibilityService() {
         var offsetX: EditText? = null; var offsetY: EditText? = null; var trueStep: EditText? = null; var falseStep: EditText? = null
         var selectedTargetIds = old.targetIds.toMutableList()
         var noMatchUpSwipe = old.noMatchUpSwipe
+        var waitForClickCompletion = old.waitForClickCompletion
         var editDialog: AlertDialog? = null
         when (old.action) {
             FlowAction.CLICK -> {
@@ -843,27 +854,54 @@ class AutoClickService : AccessibilityService() {
             FlowAction.IMAGE_CLICK, FlowAction.IMAGE_IF, FlowAction.LOOP_END -> {
                 val targets = AutomationStore.loadAvailableImageTargets(this)
                 val targetSummary = panelText("", 11f, false)
+                val targetPreviews = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
                 fun refreshTargetSummary() {
-                    val names = targets.filter { it.id in selectedTargetIds }.joinToString("、") { it.name }
-                    targetSummary.text = if (names.isBlank()) "未选择识别图片" else "已选：$names"
+                    val selectedTargets = targets.filter { it.id in selectedTargetIds }
+                    targetSummary.text = if (selectedTargets.isEmpty()) "未选择识别图片" else "已选 " + selectedTargets.size + " 张图片"
+                    targetPreviews.removeAllViews()
+                    selectedTargets.forEach { target ->
+                        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                        val image = ImageView(this).apply {
+                            layoutParams = LinearLayout.LayoutParams(dp(58), dp(58)).apply { marginEnd = dp(8) }
+                            scaleType = ImageView.ScaleType.CENTER_CROP
+                            AutomationStore.loadImageTarget(this@AutoClickService, target)?.let { setImageBitmap(it) }
+                            setOnClickListener { showImageTargetPreview(target) }
+                        }
+                        row.addView(image)
+                        row.addView(panelText(target.name + "（点击图片看大图）", 11f, false))
+                        targetPreviews.addView(row)
+                    }
                 }
                 form.addView(panelText(if (old.action == FlowAction.LOOP_END) "循环退出条件（可不选）" else "选择识别图片（可多选）", 11f, false))
                 refreshTargetSummary()
                 form.addView(targetSummary)
+                form.addView(targetPreviews)
                 form.addView(panelButton("选择识别图片（多选）") {
-                    val checked = BooleanArray(targets.size) { targets[it].id in selectedTargetIds }
-                    val names = targets.map { it.name }.toTypedArray()
-                    val picker = AlertDialog.Builder(this)
-                        .setTitle("选择一个或多个识别目标")
-                        .setMultiChoiceItems(names, checked) { _, which, isChecked ->
-                            val id = targets[which].id
-                            if (isChecked) { if (id !in selectedTargetIds) selectedTargetIds.add(id) }
-                            else selectedTargetIds.remove(id)
-                            refreshTargetSummary()
+                    val pickerContent = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8)) }
+                    targets.forEach { target ->
+                        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                        val check = CheckBox(this).apply {
+                            text = target.name
+                            isChecked = target.id in selectedTargetIds
+                            setOnCheckedChangeListener { _, checked ->
+                                if (checked) { if (target.id !in selectedTargetIds) selectedTargetIds.add(target.id) }
+                                else selectedTargetIds.remove(target.id)
+                                refreshTargetSummary()
+                            }
                         }
-                        .setPositiveButton("完成", null)
-                        .setNegativeButton("取消", null)
-                        .create()
+                        val image = ImageView(this).apply {
+                            layoutParams = LinearLayout.LayoutParams(dp(64), dp(64)).apply { marginEnd = dp(8) }
+                            scaleType = ImageView.ScaleType.CENTER_CROP
+                            AutomationStore.loadImageTarget(this@AutoClickService, target)?.let { setImageBitmap(it) }
+                            contentDescription = "点击查看大图：" + target.name
+                            setOnClickListener { showImageTargetPreview(target) }
+                        }
+                        row.addView(image); row.addView(check)
+                        pickerContent.addView(row)
+                    }
+                    val picker = AlertDialog.Builder(this).setTitle("选择识别目标（点击缩略图看大图）")
+                        .setView(ScrollView(this).apply { addView(pickerContent) })
+                        .setPositiveButton("完成", null).setNegativeButton("取消", null).create()
                     showOverlayDialog(picker)
                 })
                 form.addView(panelButton("＋ 新增识别图片（截图框选）") {
@@ -879,6 +917,12 @@ class AutoClickService : AccessibilityService() {
                 if (old.action == FlowAction.IMAGE_CLICK) {
                     offsetX = field("点击偏移 X（相对匹配目标中心）", old.offsetX.toString(), true)
                     offsetY = field("点击偏移 Y（相对匹配目标中心）", old.offsetY.toString(), true)
+                    lateinit var waitButton: Button
+                    waitButton = panelButton(if (waitForClickCompletion) "点击完成后再执行下一步：开启 ✓" else "点击完成后再执行下一步：关闭") {
+                        waitForClickCompletion = !waitForClickCompletion
+                        waitButton.text = if (waitForClickCompletion) "点击完成后再执行下一步：开启 ✓" else "点击完成后再执行下一步：关闭"
+                    }
+                    form.addView(waitButton)
                 } else if (old.action == FlowAction.IMAGE_IF) {
                     trueStep = field("识别到时跳转步骤（0 = 下一步）", old.trueStep.toString())
                     falseStep = field("未识别到时跳转步骤（0 = 下一步）", old.falseStep.toString())
@@ -910,6 +954,7 @@ class AutoClickService : AccessibilityService() {
                     targetId = selectedTargetIds.firstOrNull().orEmpty(),
                     targetIds = selectedTargetIds.distinct(),
                     noMatchUpSwipe = noMatchUpSwipe,
+                    waitForClickCompletion = waitForClickCompletion,
                     offsetX = iv(offsetX, old.offsetX).coerceIn(-10000, 10000),
                     offsetY = iv(offsetY, old.offsetY).coerceIn(-10000, 10000),
                     trueStep = iv(trueStep, old.trueStep).coerceAtLeast(0),
@@ -954,7 +999,28 @@ class AutoClickService : AccessibilityService() {
             textSize = 13f
             setTextColor(Color.rgb(43, 53, 74))
         })
+        preview.setOnClickListener { showImageTargetPreview(target) }
         return row
+    }
+
+    private fun showImageTargetPreview(target: ImageTarget) {
+        val bitmap = AutomationStore.loadImageTarget(this, target) ?: run {
+            Toast.makeText(this, "图片读取失败", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val image = ImageView(this).apply {
+            setImageBitmap(bitmap)
+            adjustViewBounds = true
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
+        val maxWidth = (resources.displayMetrics.widthPixels - dp(32)).coerceAtLeast(dp(180))
+        val maxHeight = (resources.displayMetrics.heightPixels - dp(180)).coerceAtLeast(dp(220))
+        val dialog = AlertDialog.Builder(this).setTitle(target.name)
+            .setView(ScrollView(this).apply { addView(image, ViewGroup.LayoutParams(maxWidth, maxHeight)) })
+            .setPositiveButton("关闭", null).create()
+        dialog.setOnDismissListener { bitmap.recycle() }
+        showOverlayDialog(dialog)
     }
 
     private fun showOverlayDialog(dialog: AlertDialog) {
@@ -1446,9 +1512,18 @@ class AutoClickService : AccessibilityService() {
                                 val (screenWidth, screenHeight) = realScreenSize()
                                 val clickX = (result.second.x + node.offsetX).coerceIn(0f, (screenWidth - 1).coerceAtLeast(0).toFloat())
                                 val clickY = (result.second.y + node.offsetY).coerceIn(0f, (screenHeight - 1).coerceAtLeast(0).toFloat())
-                                dispatchFlowGesture(clickX, clickY, clickX, clickY, 60L, generation) {
-                                    flowIndex++
-                                    handler.postDelayed({ executeFlowNode(generation) }, nextDelay())
+                                showClickPositionIndicator(clickX, clickY)
+                                val advance: () -> Unit = {
+                                    if (isRunActive(generation)) {
+                                        flowIndex++
+                                        handler.postDelayed({ executeFlowNode(generation) }, nextDelay())
+                                    }
+                                }
+                                if (node.waitForClickCompletion) {
+                                    dispatchFlowGesture(clickX, clickY, clickX, clickY, 60L, generation, advance)
+                                } else {
+                                    dispatchFlowGesture(clickX, clickY, clickX, clickY, 60L, generation) { }
+                                    advance()
                                 }
                             } else {
                                 flowIndex++
@@ -1711,12 +1786,20 @@ class AutoClickService : AccessibilityService() {
         runCatching { windowManager?.addView(view, params) }.onFailure {
             clickIndicatorView = null
         }
-        handler.postDelayed({ hideClickPositionIndicator() }, 420L)
+        view.animate().alpha(0.15f).setDuration(180L).withEndAction {
+            if (clickIndicatorView === view) view.animate().alpha(1f).setDuration(180L).withEndAction {
+                if (clickIndicatorView === view) view.animate().alpha(0.15f).setDuration(180L).withEndAction {
+                    if (clickIndicatorView === view) view.animate().alpha(1f).setDuration(180L)
+                }
+            }
+        }
+        handler.postDelayed({ hideClickPositionIndicator() }, 1_200L)
     }
 
     private fun hideClickPositionIndicator() {
         val view = clickIndicatorView ?: return
         clickIndicatorView = null
+        view.animate().cancel()
         runCatching { windowManager?.removeViewImmediate(view) }
     }
 
