@@ -1326,7 +1326,7 @@ class AutoClickService : AccessibilityService() {
                 dispatchFlowGesture(node.x, node.y, node.x, node.y, node.durationMs.coerceIn(40L, 500L), generation) {
                     flowClickRemaining--
                     if (flowClickRemaining > 0) {
-                        handler.postDelayed({ executeFlowNode(generation) }, node.delayMs.coerceIn(0L, 600_000L) + nextDelay())
+                        handler.postDelayed({ executeFlowNode(generation) }, nextDelay())
                     } else {
                         flowIndex++
                         scheduleFlowNext(node, generation)
@@ -1550,14 +1550,7 @@ class AutoClickService : AccessibilityService() {
                                         )
                                     }
                                 } else if (node.waitForClickCompletion) {
-                                    // Keep polling this IMAGE_CLICK node until the target appears.
-                                    val retry: () -> Unit = {
-                                        if (isRunActive(generation)) {
-                                            handler.postDelayed({ evaluateFlowImageNode(node, generation) }, 500L)
-                                        }
-                                    }
-                                    if (node.noMatchUpSwipe) dispatchFlowNoMatchUpSwipe(generation, retry)
-                                    else retry()
+                                    // The outer no-match handler below retries this same node.
                                 } else {
                                     flowIndex++
                                     scheduleFlowNext(node, generation)
@@ -1566,7 +1559,16 @@ class AutoClickService : AccessibilityService() {
                             else -> Unit
                         }
                     }
-                    if (!matched && node.noMatchUpSwipe) {
+                    if (node.action == FlowAction.IMAGE_CLICK && node.waitForClickCompletion && !matched) {
+                        // Waiting image-click is a blocking step: optional swipe, then poll again.
+                        val retry: () -> Unit = {
+                            if (isRunActive(generation)) {
+                                handler.postDelayed({ evaluateFlowImageNode(node, generation) }, 500L)
+                            }
+                        }
+                        if (node.noMatchUpSwipe) dispatchFlowNoMatchUpSwipe(generation, retry)
+                        else retry()
+                    } else if (!matched && node.noMatchUpSwipe) {
                         dispatchFlowNoMatchUpSwipe(generation, continueNext)
                     } else {
                         continueNext()
