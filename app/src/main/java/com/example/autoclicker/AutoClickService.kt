@@ -1313,6 +1313,7 @@ class AutoClickService : AccessibilityService() {
         when (node.action) {
             FlowAction.CLICK -> {
                 if (flowClickRemaining <= 0) flowClickRemaining = node.repeatCount.coerceAtLeast(1)
+                showClickPositionIndicator(node.x, node.y)
                 dispatchFlowGesture(node.x, node.y, node.x, node.y, node.durationMs.coerceIn(40L, 500L), generation) {
                     flowClickRemaining--
                     if (flowClickRemaining > 0) {
