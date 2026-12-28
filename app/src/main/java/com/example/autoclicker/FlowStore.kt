@@ -57,6 +57,7 @@ object FlowStore {
     private const val CURRENT = "current_flow"
     private const val PROFILES = "flow_profiles"
     private const val ACTIVE_PROFILE = "active_flow_profile"
+    private const val CURRENT_TARGETS = "current_flow_targets"
 
     fun activeProfileName(context: Context): String =
         prefs(context).getString(ACTIVE_PROFILE, "")?.trim().orEmpty()
@@ -75,7 +76,57 @@ object FlowStore {
         parse(prefs(context).getString(CURRENT, "[]") ?: "[]")
 
     fun saveCurrent(context: Context, nodes: List<FlowNode>): Boolean =
-        prefs(context).edit().putString(CURRENT, encode(nodes)).commit()
+        saveCurrent(context, nodes, null)
+
+    fun saveCurrent(context: Context, nodes: List<FlowNode>, targets: List<ImageTarget>?): Boolean {
+        val ids = nodes.flatMap { it.targetIds.ifEmpty { listOf(it.targetId).filter(String::isNotBlank) } }.toSet()
+        val available = (targets ?: (AutomationStore.loadImageTargets(context) + currentImageTargets(context) + profileImageTargets(context)))
+            .associateBy { it.id }
+        val snapshot = available.values.filter { it.id in ids }
+        val editor = prefs(context).edit().putString(CURRENT, encode(nodes))
+            .putString(CURRENT_TARGETS, encodeTargets(snapshot))
+        return editor.commit()
+    }
+
+    fun currentImageTargets(context: Context): List<ImageTarget> =
+        decodeTargets(prefs(context).getString(CURRENT_TARGETS, "[]") ?: "[]")
+
+    fun profileImageTargets(context: Context): List<ImageTarget> {
+        val array = runCatching { JSONArray(prefs(context).getString(PROFILES, "[]") ?: "[]") }.getOrNull()
+            ?: return emptyList()
+        return buildList {
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                addAll(decodeTargets(item.optJSONArray("imageTargets")?.toString() ?: "[]"))
+            }
+        }.distinctBy { it.id }
+    }
+
+    fun referencedImageTargets(context: Context): List<ImageTarget> =
+        (currentImageTargets(context) + profileImageTargets(context)).distinctBy { it.id }
+
+    private fun encodeTargets(targets: List<ImageTarget>): String = JSONArray().apply {
+        targets.forEach { target ->
+            put(JSONObject().apply {
+                put("id", target.id); put("name", target.name); put("fileName", target.fileName)
+                put("clickOffsetX", target.clickOffsetX); put("clickOffsetY", target.clickOffsetY)
+            })
+        }
+    }.toString()
+
+    private fun decodeTargets(raw: String): List<ImageTarget> = runCatching {
+        val array = JSONArray(raw)
+        buildList {
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                val id = item.optString("id"); val fileName = item.optString("fileName")
+                if (id.isNotBlank() && fileName.isNotBlank()) add(ImageTarget(
+                    id, item.optString("name", "识别目标"), fileName,
+                    item.optInt("clickOffsetX", 0), item.optInt("clickOffsetY", 0)
+                ))
+            }
+        }
+    }.getOrDefault(emptyList())
 
     fun profiles(context: Context): List<Pair<String, List<FlowNode>>> {
         val array = runCatching {
@@ -90,7 +141,10 @@ object FlowStore {
         }
     }
 
-    fun saveProfile(context: Context, name: String, nodes: List<FlowNode>): Boolean {
+    fun saveProfile(context: Context, name: String, nodes: List<FlowNode>): Boolean =
+        saveProfile(context, name, nodes, null)
+
+    fun saveProfile(context: Context, name: String, nodes: List<FlowNode>, targets: List<ImageTarget>?): Boolean {
         if (name.isBlank() || nodes.isEmpty()) return false
         val old = runCatching {
             JSONArray(prefs(context).getString(PROFILES, "[]") ?: "[]")
@@ -100,9 +154,14 @@ object FlowStore {
             val item = old.optJSONObject(i) ?: continue
             if (!item.optString("name").equals(name, true)) updated.put(item)
         }
+        val ids = nodes.flatMap { it.targetIds.ifEmpty { listOf(it.targetId).filter(String::isNotBlank) } }.toSet()
+        val available = (targets ?: (AutomationStore.loadImageTargets(context) + currentImageTargets(context) + profileImageTargets(context)))
+            .associateBy { it.id }
+        val snapshots = available.values.filter { it.id in ids }
         updated.put(JSONObject().apply {
             put("name", name.trim())
             put("nodes", JSONArray(encode(nodes)))
+            put("imageTargets", JSONArray(encodeTargets(snapshots)))
         })
         val saved = prefs(context).edit().putString(PROFILES, updated.toString()).commit()
         if (saved) setActiveProfileName(context, name)
@@ -110,8 +169,13 @@ object FlowStore {
     }
 
     fun applyProfile(context: Context, name: String): Boolean {
-        val nodes = profiles(context).firstOrNull { it.first.equals(name, true) }?.second ?: return false
-        val saved = saveCurrent(context, nodes)
+        val array = runCatching { JSONArray(prefs(context).getString(PROFILES, "[]") ?: "[]") }.getOrNull()
+            ?: return false
+        val item = (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+            .firstOrNull { it.optString("name").equals(name, true) } ?: return false
+        val nodes = parse(item.optJSONArray("nodes")?.toString() ?: "[]")
+        val targets = decodeTargets(item.optJSONArray("imageTargets")?.toString() ?: "[]")
+        val saved = saveCurrent(context, nodes, targets)
         if (saved) setActiveProfileName(context, name)
         return saved
     }
