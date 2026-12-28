@@ -671,7 +671,7 @@ class AutoClickService : AccessibilityService() {
             row.addView(panelButton("载入：" + name + "（" + nodes.size + "步）") {
                 flowEditorNodes.clear()
                 flowEditorNodes.addAll(nodes)
-                FlowStore.saveCurrent(this, nodes)
+                FlowStore.applyProfile(this, name)
                 FlowStore.setActiveProfileName(this, name)
                 renderFlowEditor()
                 Toast.makeText(this, "已载入流程：" + name, Toast.LENGTH_SHORT).show()
