@@ -834,6 +834,7 @@ class AutoClickService : AccessibilityService() {
         var x: EditText? = null; var y: EditText? = null; var x2: EditText? = null; var y2: EditText? = null
         var duration: EditText? = null; var repeats: EditText? = null; var threshold: EditText? = null
         var stepDelay: EditText? = null
+        var preClickDelay: EditText? = null
         var offsetX: EditText? = null; var offsetY: EditText? = null; var trueStep: EditText? = null; var falseStep: EditText? = null
         var selectedTargetIds = old.targetIds.ifEmpty { listOf(old.targetId).filter(String::isNotBlank) }.toMutableList()
         var noMatchUpSwipe = old.noMatchUpSwipe
@@ -917,6 +918,7 @@ class AutoClickService : AccessibilityService() {
                 })
                 threshold = field("识别阈值（0.50～0.99，越高越严格）", old.threshold.toString())
                 if (old.action == FlowAction.IMAGE_CLICK) {
+                    preClickDelay = field("识别到图片后、点击前的延时（毫秒，0 = 立即点击）", old.preClickDelayMs.toString())
                     offsetX = field("点击偏移 X（相对匹配目标中心）", old.offsetX.toString(), true)
                     offsetY = field("点击偏移 Y（相对匹配目标中心）", old.offsetY.toString(), true)
                     lateinit var waitButton: Button
@@ -958,6 +960,7 @@ class AutoClickService : AccessibilityService() {
                     noMatchUpSwipe = noMatchUpSwipe,
                     waitForClickCompletion = waitForClickCompletion,
                     delayMs = lv(stepDelay, old.delayMs).coerceIn(0L, 600_000L),
+                    preClickDelayMs = lv(preClickDelay, old.preClickDelayMs).coerceIn(0L, 600_000L),
                     offsetX = iv(offsetX, old.offsetX).coerceIn(-10000, 10000),
                     offsetY = iv(offsetY, old.offsetY).coerceIn(-10000, 10000),
                     trueStep = iv(trueStep, old.trueStep).coerceAtLeast(0),
@@ -1543,21 +1546,35 @@ class AutoClickService : AccessibilityService() {
                                     val (screenWidth, screenHeight) = realScreenSize()
                                     val clickX = (result.second.x + node.offsetX).coerceIn(0f, (screenWidth - 1).coerceAtLeast(0).toFloat())
                                     val clickY = (result.second.y + node.offsetY).coerceIn(0f, (screenHeight - 1).coerceAtLeast(0).toFloat())
-                                    showClickPositionIndicator(clickX, clickY)
-                                    val advance: () -> Unit = {
-                                        if (isRunActive(generation)) {
-                                            flowIndex++
-                                            scheduleFlowNext(node, generation)
+                                    val nodeIndex = flowIndex
+                                    val performClick: () -> Unit = {
+                                        if (isRunActive(generation) &&
+                                            flowIndex == nodeIndex &&
+                                            flowNodes.getOrNull(nodeIndex)?.id == node.id
+                                        ) {
+                                            showClickPositionIndicator(clickX, clickY)
+                                            val advance: () -> Unit = {
+                                                if (isRunActive(generation) && flowIndex == nodeIndex) {
+                                                    flowIndex++
+                                                    scheduleFlowNext(node, generation)
+                                                }
+                                            }
+                                            if (node.waitForClickCompletion) {
+                                                dispatchFlowGesture(clickX, clickY, clickX, clickY, 60L, generation, onGestureCompleted = advance)
+                                            } else {
+                                                dispatchFlowGesture(
+                                                    clickX, clickY, clickX, clickY, 60L, generation,
+                                                    onGestureCompleted = { },
+                                                    onDispatched = advance
+                                                )
+                                            }
                                         }
                                     }
-                                    if (node.waitForClickCompletion) {
-                                        dispatchFlowGesture(clickX, clickY, clickX, clickY, 60L, generation, onGestureCompleted = advance)
+                                    val preClickDelay = node.preClickDelayMs.coerceIn(0L, 600_000L)
+                                    if (preClickDelay > 0L) {
+                                        handler.postDelayed(performClick, preClickDelay)
                                     } else {
-                                        dispatchFlowGesture(
-                                            clickX, clickY, clickX, clickY, 60L, generation,
-                                            onGestureCompleted = { },
-                                            onDispatched = advance
-                                        )
+                                        performClick()
                                     }
                                 } else if (node.waitForClickCompletion) {
                                     // The outer no-match handler below retries this same node.
