@@ -1389,7 +1389,8 @@ class AutoClickService : AccessibilityService() {
         endY: Float,
         durationMs: Long,
         generation: Int,
-        onCompleted: () -> Unit
+        onCompleted: () -> Unit,
+        onDispatched: (() -> Unit)? = null
     ) {
         if (!isRunActive(generation)) return
         val path = Path().apply {
@@ -1399,18 +1400,27 @@ class AutoClickService : AccessibilityService() {
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs))
             .build()
+        var dispatchAdvanced = false
+        val advanceOnDispatch: () -> Unit = {
+            if (!dispatchAdvanced) {
+                dispatchAdvanced = true
+                onDispatched?.invoke()
+            }
+        }
         val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
                 if (!isRunActive(generation)) return
                 consecutiveGestureCancellations = 0
-                onCompleted()
+                if (onDispatched == null) onCompleted()
             }
 
             override fun onCancelled(gestureDescription: GestureDescription?) {
-                retryFlowNode(generation)
+                if (onDispatched != null) advanceOnDispatch() else retryFlowNode(generation)
             }
         }, null)
-        if (!accepted) retryFlowNode(generation)
+        if (onDispatched != null) {
+            if (accepted) advanceOnDispatch() else advanceOnDispatch()
+        } else if (!accepted) retryFlowNode(generation)
     }
 
     private fun retryFlowNode(generation: Int) {
@@ -1522,8 +1532,11 @@ class AutoClickService : AccessibilityService() {
                                 if (node.waitForClickCompletion) {
                                     dispatchFlowGesture(clickX, clickY, clickX, clickY, 60L, generation, advance)
                                 } else {
-                                    dispatchFlowGesture(clickX, clickY, clickX, clickY, 60L, generation) { }
-                                    advance()
+                                    dispatchFlowGesture(
+                                        clickX, clickY, clickX, clickY, 60L, generation,
+                                        onCompleted = { },
+                                        onDispatched = advance
+                                    )
                                 }
                             } else {
                                 flowIndex++
