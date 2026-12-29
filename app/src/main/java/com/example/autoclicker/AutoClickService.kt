@@ -1040,6 +1040,139 @@ class AutoClickService : AccessibilityService() {
         return row
     }
 
+    private fun showImageTargetManager() {
+        val targets = AutomationStore.loadImageTargets(this)
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8)) }
+        root.addView(panelText("集中管理公共识别图库。删除会同步解除任务和流程中的引用。", 11f, false))
+        root.addView(panelButton("＋ 新增识别目标（截图框选）") {
+            captureAndSelectTemplate(AutomationMode.IMAGE) { showImageTargetManager() }
+        })
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        targets.forEach { target ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            val preview = ImageView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(64), dp(64)).apply { marginEnd = dp(8) }
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                AutomationStore.loadImageTarget(this@AutoClickService, target)?.let { setImageBitmap(it) }
+                setOnClickListener { showImageTargetPreview(target) }
+            }
+            row.addView(preview)
+            val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            info.addView(panelText(target.name, 12f, true))
+            info.addView(panelText("分组：${target.groups.joinToString().ifBlank { "未分组" }}", 10f, false))
+            info.addView(panelText("标签：${target.tags.joinToString().ifBlank { "无标签" }}", 10f, false))
+            row.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(panelButton("编辑") { editImageTargetMetadata(target) })
+            row.addView(panelButton("删除") {
+                confirmDestructiveAction("删除识别目标", "确定永久删除“${target.name}”吗？图片文件将被删除，所有识别任务和流程中的引用也会解除。") {
+                    if (AutomationStore.deleteImageTarget(this, target.id)) {
+                        Toast.makeText(this, "已删除识别目标", Toast.LENGTH_SHORT).show()
+                        showImageTargetManager()
+                    } else Toast.makeText(this, "删除失败", Toast.LENGTH_SHORT).show()
+                }
+            })
+            list.addView(row)
+        }
+        root.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(-1, dp(390)))
+        val dialog = AlertDialog.Builder(this).setTitle("识别目标管理")
+            .setView(root).setPositiveButton("关闭", null).create()
+        showOverlayDialog(dialog)
+    }
+
+    private fun editImageTargetMetadata(target: ImageTarget) {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), dp(4)) }
+        fun input(label: String, value: String, hint: String): EditText {
+            box.addView(panelText(label, 11f, false))
+            return panelInput(value).also { it.hint = hint; box.addView(it) }
+        }
+        val name = input("识别目标名称", target.name, "名称")
+        val groups = input("分组（多个用逗号分隔）", target.groups.joinToString(","), "例如：登录页,首页")
+        val tags = input("标签（多个用逗号分隔）", target.tags.joinToString(","), "例如：按钮,确认,弹窗")
+        val dialog = AlertDialog.Builder(this).setTitle("编辑识别目标")
+            .setView(box).setNegativeButton("取消", null)
+            .setPositiveButton("保存") { _, _ ->
+                fun parse(value: String) = value.split(",", "，", "、").map(String::trim).filter(String::isNotBlank).distinct()
+                if (AutomationStore.updateImageTargetMetadata(this, target.id, name.text.toString(), parse(groups.text.toString()), parse(tags.text.toString()))) {
+                    Toast.makeText(this, "识别目标信息已保存", Toast.LENGTH_SHORT).show()
+                    showImageTargetManager()
+                } else Toast.makeText(this, "保存失败", Toast.LENGTH_SHORT).show()
+            }.create()
+        showOverlayDialog(dialog)
+    }
+
+    private fun showImageTargetPicker(
+        title: String,
+        targets: List<ImageTarget>,
+        initiallySelected: Set<String>,
+        onDone: (List<String>) -> Unit
+    ) {
+        val selected = initiallySelected.toMutableSet()
+        val selectedGroups = mutableSetOf<String>()
+        val selectedTags = mutableSetOf<String>()
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), dp(6), dp(10), dp(4)) }
+        val groupBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val tagBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val targetBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun makeFilters(container: LinearLayout, values: List<String>, chosen: MutableSet<String>) {
+            container.removeAllViews()
+            if (values.isEmpty()) return
+            container.addView(panelText(if (container === groupBox) "按分组筛选" else "按标签筛选（可多选）", 11f, true))
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            values.forEach { value ->
+                row.addView(CheckBox(this).apply {
+                    text = value
+                    textSize = 11f
+                    isChecked = value in chosen
+                    setOnCheckedChangeListener { _, checked ->
+                        if (checked) chosen.add(value) else chosen.remove(value)
+                        renderTargets()
+                    }
+                })
+            }
+            container.addView(row)
+        }
+        fun renderTargets() {
+            targetBox.removeAllViews()
+            val filtered = targets.filter { target ->
+                (selectedGroups.isEmpty() || target.groups.any { it in selectedGroups }) &&
+                    (selectedTags.isEmpty() || target.tags.any { it in selectedTags })
+            }
+            targetBox.addView(panelText("显示 ${filtered.size} / ${targets.size} 张；已选 ${selected.size} 张", 11f, true))
+            filtered.forEach { target ->
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                val image = ImageView(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(54), dp(54)).apply { marginEnd = dp(8) }
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    AutomationStore.loadImageTarget(this@AutoClickService, target)?.let { setImageBitmap(it) }
+                    setOnClickListener { showImageTargetPreview(target) }
+                }
+                row.addView(image)
+                row.addView(CheckBox(this).apply {
+                    text = target.name + "  " + target.tags.joinToString(prefix = "[", postfix = "]")
+                    isChecked = target.id in selected
+                    setOnCheckedChangeListener { _, checked ->
+                        if (checked) selected.add(target.id) else selected.remove(target.id)
+                    }
+                }, LinearLayout.LayoutParams(-1, -2))
+                targetBox.addView(row)
+            }
+        }
+        makeFilters(groupBox, targets.flatMap { it.groups }.distinct().sorted(), selectedGroups)
+        makeFilters(tagBox, targets.flatMap { it.tags }.distinct().sorted(), selectedTags)
+        root.addView(ScrollView(this).apply {
+            addView(LinearLayout(this@AutoClickService).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(groupBox); addView(tagBox); addView(targetBox)
+            })
+        }, LinearLayout.LayoutParams(-1, dp(420)))
+        renderTargets()
+        val dialog = AlertDialog.Builder(this).setTitle(title).setView(root)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("保存选择") { _, _ -> onDone(selected.toList()) }
+            .create()
+        showOverlayDialog(dialog)
+    }
+
     private fun showImageTargetPreview(target: ImageTarget) {
         val bitmap = AutomationStore.loadImageTarget(this, target) ?: run {
             Toast.makeText(this, "图片读取失败", Toast.LENGTH_SHORT).show()
