@@ -510,7 +510,14 @@ object AutomationStore {
         val name = activeTaskName(context)
         if (name.isBlank()) return null
         val profile = taskProfiles(context).firstOrNull { it.name.equals(name, true) } ?: return null
-        return profile.imageTargets.distinctBy { it.id }.filter { target ->
+        val galleryById = loadImageTargets(context).associateBy { it.id }
+        return profile.imageTargets.distinctBy { it.id }.map { reference ->
+            val currentMetadata = galleryById[reference.id] ?: reference
+            currentMetadata.copy(
+                clickOffsetX = reference.clickOffsetX,
+                clickOffsetY = reference.clickOffsetY
+            )
+        }.filter { target ->
             File(context.filesDir, target.fileName).let { it.exists() && it.length() > 0L }
         }
     }
