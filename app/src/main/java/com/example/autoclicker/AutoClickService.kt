@@ -421,17 +421,19 @@ class AutoClickService : AccessibilityService() {
                                 showModeSettingsPanel(AutomationMode.IMAGE)
                             }
                         })
-                        activeTaskTargets.forEach { target ->
-                            content.addView(panelText("${target.name}：点击偏移 ${target.clickOffsetX}, ${target.clickOffsetY}px", 10f, false))
-                            content.addView(panelButton("设置“${target.name}”的点击位置") {
+                        content.addView(panelText("已关联目标：${activeTaskTargets.size} 张（目标详情不在主面板逐项展开）", 10f, false))
+                        content.addView(panelButton("设置某个识别目标的点击位置") {
+                            val names = activeTaskTargets.map { it.name }.toTypedArray()
+                            AlertDialog.Builder(this).setTitle("选择要设置点击位置的目标").setItems(names) { _, which ->
+                                val target = activeTaskTargets.getOrNull(which) ?: return@setItems
                                 showImageClickPositionEditor(target, target.clickOffsetX, target.clickOffsetY) { ox, oy ->
                                     if (AutomationStore.saveActiveTaskImageTargetClickOffset(this, target.id, ox, oy)) {
                                         Toast.makeText(this, "点击位置已保存", Toast.LENGTH_SHORT).show()
                                         showModeSettingsPanel(AutomationMode.IMAGE)
                                     } else Toast.makeText(this, "点击位置保存失败", Toast.LENGTH_SHORT).show()
                                 }
-                            })
-                        }
+                            }.create().also { showOverlayDialog(it) }
+                        })
                     }
                     val swipeEnabled = AutomationStore.imageNoMatchUpSwipeEnabled(this)
                     content.addView(panelButton(
@@ -1107,7 +1109,7 @@ class AutoClickService : AccessibilityService() {
         val groupBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val tagBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val targetBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        lateinit var renderTargets: () -> Unit
+        var renderTargets: () -> Unit = { }
         fun makeFilters(container: LinearLayout, values: List<String>, chosen: MutableSet<String>) {
             container.removeAllViews()
             if (values.isEmpty()) return
@@ -1147,6 +1149,7 @@ class AutoClickService : AccessibilityService() {
                     isChecked = target.id in selected
                     setOnCheckedChangeListener { _, checked ->
                         if (checked) selected.add(target.id) else selected.remove(target.id)
+                        renderTargets()
                     }
                 }, LinearLayout.LayoutParams(-1, -2))
                 targetBox.addView(row)
