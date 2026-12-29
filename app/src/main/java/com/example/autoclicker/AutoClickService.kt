@@ -595,22 +595,17 @@ class AutoClickService : AccessibilityService() {
             val targetName = AutomationStore.loadAvailableImageTargets(this).firstOrNull { it.id == node.targetId }?.name ?: node.targetId
             card.addView(panelText(node.label(index, targetName) + node.note.takeIf { it.isNotBlank() }?.let { "  ·  $it" }.orEmpty(), 12f, true))
             val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            controls.addView(panelButton("设置") { editFlowNode(index) }, LinearLayout.LayoutParams(0, -2, 1f))
+            controls.addView(panelButton("设置") {
+                card.animate().scaleX(0.97f).scaleY(0.97f).setDuration(90).withEndAction {
+                    card.animate().scaleX(1f).scaleY(1f).setDuration(90).start()
+                    editFlowNode(index)
+                }.start()
+            }, LinearLayout.LayoutParams(0, -2, 1f))
             controls.addView(panelButton("↑") {
-                if (index > 0) {
-                    val item = flowEditorNodes.removeAt(index)
-                    flowEditorNodes.add(index - 1, item)
-                    persistFlowNodes()
-                    renderFlowEditor()
-                }
+                moveFlowNodeAnimated(index, -1, card)
             }, LinearLayout.LayoutParams(0, -2, 0.55f))
             controls.addView(panelButton("↓") {
-                if (index < flowEditorNodes.lastIndex) {
-                    val item = flowEditorNodes.removeAt(index)
-                    flowEditorNodes.add(index + 1, item)
-                    persistFlowNodes()
-                    renderFlowEditor()
-                }
+                moveFlowNodeAnimated(index, 1, card)
             }, LinearLayout.LayoutParams(0, -2, 0.55f))
             controls.addView(panelButton("删除") {
                 confirmDestructiveAction("删除流程步骤", "确定删除第 ${index + 1} 步吗？") {
@@ -682,6 +677,23 @@ class AutoClickService : AccessibilityService() {
         resizeSettingsPanel()
     }
 
+
+    private fun moveFlowNodeAnimated(index: Int, direction: Int, card: View) {
+        val destination = index + direction
+        if (index !in flowEditorNodes.indices || destination !in flowEditorNodes.indices) return
+        card.animate().cancel()
+        card.animate()
+            .translationY((direction * dp(52)).toFloat())
+            .alpha(0.35f)
+            .setDuration(190L)
+            .withEndAction {
+                val item = flowEditorNodes.removeAt(index)
+                flowEditorNodes.add(destination, item)
+                persistFlowNodes()
+                renderFlowEditor()
+            }
+            .start()
+    }
 
     private fun confirmCreateNewFlowTask() {
         if (flowEditorNodes.isEmpty()) {
