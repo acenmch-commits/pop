@@ -400,57 +400,32 @@ class AutoClickService : AccessibilityService() {
                 if (Build.VERSION.SDK_INT < 30) {
                     content.addView(panelText("图片识别需要 Android 11 或更高版本。", 11f, false))
                 } else {
-                    content.addView(panelButton("＋ 添加识别目标（截屏框选）") { captureAndSelectTemplate() })
                     val activeTaskTargets = AutomationStore.loadImageTargetsForActiveTask(this)
                     val galleryTargets = AutomationStore.loadImageTargets(this)
                     val assignedIds = activeTaskTargets?.map { it.id }?.toSet().orEmpty()
-                    content.addView(panelText("识别图片库（共 ${galleryTargets.size} 张，图片独立保存，不会因任务取消引用而删除）", 11f, false))
+                    content.addView(panelButton("识别目标管理（${galleryTargets.size} 张）") { showImageTargetManager() })
                     if (activeTaskTargets == null) {
-                        content.addView(panelText("请先新建或载入识别任务，再将图库图片添加到任务。", 10f, false))
+                        content.addView(panelText("请先新建或载入识别任务，再选择要使用的识别目标。", 10f, false))
                     } else {
-                        content.addView(panelText("当前任务已关联 ${assignedIds.size} 张图片；点击“添加到任务 / 移出任务”管理调用关系。", 10f, false))
-                    }
-                    galleryTargets.forEachIndexed { index, galleryTarget ->
-                        val target = activeTaskTargets?.firstOrNull { it.id == galleryTarget.id } ?: galleryTarget
-                        val row = LinearLayout(this).apply {
-                            orientation = LinearLayout.HORIZONTAL
-                            gravity = Gravity.CENTER_VERTICAL
-                        }
-                        val preview = ImageView(this).apply {
-                            layoutParams = LinearLayout.LayoutParams(dp(54), dp(54)).apply { marginEnd = dp(8) }
-                            scaleType = ImageView.ScaleType.CENTER_CROP
-                            setBackgroundColor(Color.rgb(230, 233, 239))
-                            AutomationStore.loadImageTarget(this@AutoClickService, galleryTarget)?.let { setImageBitmap(it) }
-                            contentDescription = "查看大图：" + galleryTarget.name
-                            setOnClickListener { showImageTargetPreview(galleryTarget) }
-                        }
-                        row.addView(preview)
-                        row.addView(
-                            panelText((index + 1).toString() + ". " + galleryTarget.name, 11f, false),
-                            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                        )
-                        if (activeTaskTargets != null) {
-                            row.addView(panelButton(if (galleryTarget.id in assignedIds) "移出任务" else "添加到任务") {
-                                val updateReference = {
-                                    val changed = if (galleryTarget.id in assignedIds) {
-                                        AutomationStore.removeImageTargetFromActiveTask(this, galleryTarget.id)
-                                    } else AutomationStore.addImageTargetToActiveTask(this, galleryTarget)
-                                    if (!changed) Toast.makeText(this, "任务图片关联更新失败", Toast.LENGTH_SHORT).show()
-                                    showModeSettingsPanel(AutomationMode.IMAGE)
+                        content.addView(panelText("当前任务已关联 ${assignedIds.size} 张图片。通过选择器按分组或标签筛选并勾选目标。", 10f, false))
+                        content.addView(panelButton("选择识别目标（${assignedIds.size} 张已选）") {
+                            showImageTargetPicker("为当前识别任务选择目标", galleryTargets, assignedIds) { chosen ->
+                                val chosenSet = chosen.toSet()
+                                var ok = true
+                                (assignedIds - chosenSet).forEach { if (!AutomationStore.removeImageTargetFromActiveTask(this, it)) ok = false }
+                                (chosenSet - assignedIds).forEach { id ->
+                                    val target = galleryTargets.firstOrNull { it.id == id } ?: return@forEach
+                                    if (!AutomationStore.addImageTargetToActiveTask(this, target)) ok = false
                                 }
-                                if (galleryTarget.id in assignedIds) {
-                                    confirmDestructiveAction("移出识别图片", "只会移除当前任务对“${galleryTarget.name}”的引用，不会删除图库原图。", updateReference)
-                                } else updateReference()
-                            })
-                        } else {
-                            row.addView(panelText("图库", 10f, false))
-                        }
-                        content.addView(row)
-                        if (galleryTarget.id in assignedIds) {
-                            content.addView(panelText("当前点击偏移：${target.clickOffsetX}, ${target.clickOffsetY} px（相对图片中心）", 10f, false))
-                            content.addView(panelButton("放大图片并选择点击位置 / 图片外微调") {
+                                Toast.makeText(this, if (ok) "识别目标已保存" else "部分识别目标关联保存失败", Toast.LENGTH_SHORT).show()
+                                showModeSettingsPanel(AutomationMode.IMAGE)
+                            }
+                        })
+                        activeTaskTargets.forEach { target ->
+                            content.addView(panelText("${target.name}：点击偏移 ${target.clickOffsetX}, ${target.clickOffsetY}px", 10f, false))
+                            content.addView(panelButton("设置“${target.name}”的点击位置") {
                                 showImageClickPositionEditor(target, target.clickOffsetX, target.clickOffsetY) { ox, oy ->
-                                    if (AutomationStore.saveActiveTaskImageTargetClickOffset(this, galleryTarget.id, ox, oy)) {
+                                    if (AutomationStore.saveActiveTaskImageTargetClickOffset(this, target.id, ox, oy)) {
                                         Toast.makeText(this, "点击位置已保存", Toast.LENGTH_SHORT).show()
                                         showModeSettingsPanel(AutomationMode.IMAGE)
                                     } else Toast.makeText(this, "点击位置保存失败", Toast.LENGTH_SHORT).show()
