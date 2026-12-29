@@ -325,6 +325,7 @@ class AutoClickService : AccessibilityService() {
         content.removeAllViews()
         content.addView(panelText("Pop 控制面板", 18f, true))
         content.addView(panelText("先选择运行模式", 12f, false))
+        content.addView(panelButton("识别目标管理（${AutomationStore.loadImageTargets(this).size} 张）") { showImageTargetManager() })
         content.addView(panelButton("单点连续点击" + modeMark(AutomationMode.SINGLE)) {
             showModeSettingsPanel(AutomationMode.SINGLE)
         })
