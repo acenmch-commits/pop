@@ -1107,6 +1107,7 @@ class AutoClickService : AccessibilityService() {
         val groupBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val tagBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val targetBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        lateinit var renderTargets: () -> Unit
         fun makeFilters(container: LinearLayout, values: List<String>, chosen: MutableSet<String>) {
             container.removeAllViews()
             if (values.isEmpty()) return
@@ -1125,7 +1126,7 @@ class AutoClickService : AccessibilityService() {
             }
             container.addView(row)
         }
-        fun renderTargets() {
+        renderTargets = {
             targetBox.removeAllViews()
             val filtered = targets.filter { target ->
                 (selectedGroups.isEmpty() || target.groups.any { it in selectedGroups }) &&
