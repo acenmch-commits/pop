@@ -1091,7 +1091,11 @@ class AutoClickService : AccessibilityService() {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), dp(4)) }
         fun input(label: String, value: String, hint: String): EditText {
             box.addView(panelText(label, 11f, false))
-            return panelInput(value).also { it.hint = hint; box.addView(it) }
+            return panelInput(value).apply {
+                this.hint = hint
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                box.addView(this)
+            }
         }
         val name = input("识别目标名称", target.name, "名称")
         val groups = input("分组（多个用逗号分隔）", target.groups.joinToString(","), "例如：登录页,首页")
