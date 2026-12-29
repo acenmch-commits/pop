@@ -564,8 +564,8 @@ object AutomationStore {
         return saveImageTargets(context, current.map { target ->
             if (target.id == targetId) target.copy(
                 name = name.trim().ifBlank { target.name },
-                groups = groups.map(String::trim).filter(String::isNotBlank).distinct(),
-                tags = tags.map(String::trim).filter(String::isNotBlank).distinct()
+                groups = groups.map { it.trim() }.filter { it.isNotBlank() }.distinct(),
+                tags = tags.map { it.trim() }.filter { it.isNotBlank() }.distinct()
             ) else target
         })
     }
