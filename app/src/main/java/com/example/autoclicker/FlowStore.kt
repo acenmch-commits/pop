@@ -172,7 +172,7 @@ object FlowStore {
         saveProfile(context, name, nodes, null)
 
     fun saveProfile(context: Context, name: String, nodes: List<FlowNode>, targets: List<ImageTarget>?): Boolean {
-        if (name.isBlank() || nodes.isEmpty()) return false
+        if (name.isBlank()) return false
         val old = runCatching {
             JSONArray(prefs(context).getString(PROFILES, "[]") ?: "[]")
         }.getOrDefault(JSONArray())
