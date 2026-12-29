@@ -593,7 +593,7 @@ class AutoClickService : AccessibilityService() {
                 background = rounded(Color.WHITE, 8)
             }
             val targetName = AutomationStore.loadAvailableImageTargets(this).firstOrNull { it.id == node.targetId }?.name ?: node.targetId
-            card.addView(panelText(node.label(index, targetName), 12f, true))
+            card.addView(panelText(node.label(index, targetName) + node.note.takeIf { it.isNotBlank() }?.let { "  ·  $it" }.orEmpty(), 12f, true))
             val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             controls.addView(panelButton("设置") { editFlowNode(index) }, LinearLayout.LayoutParams(0, -2, 1f))
             controls.addView(panelButton("↑") {
@@ -826,6 +826,7 @@ class AutoClickService : AccessibilityService() {
         var duration: EditText? = null; var repeats: EditText? = null; var threshold: EditText? = null
         var stepDelay: EditText? = null
         var preClickDelay: EditText? = null
+        var noteInput: EditText? = null
         var offsetX: EditText? = null; var offsetY: EditText? = null; var trueStep: EditText? = null; var falseStep: EditText? = null
         var selectedOffsetX = old.offsetX
         var selectedOffsetY = old.offsetY
@@ -838,6 +839,7 @@ class AutoClickService : AccessibilityService() {
         var waitForClickCompletion = old.waitForClickCompletion
         var editDialog: AlertDialog? = null
         stepDelay = field("本步骤完成后的延迟（毫秒，0 = 不延迟）", old.delayMs.toString())
+        noteInput = field("步骤备注（说明此步骤的用途，显示在步骤名称旁）", old.note)
         when (old.action) {
             FlowAction.CLICK -> {
                 form.addView(panelText("当前点击位置：${old.x.toInt()}, ${old.y.toInt()}", 11f, false))
@@ -879,34 +881,13 @@ class AutoClickService : AccessibilityService() {
                 refreshTargetSummary()
                 form.addView(targetSummary)
                 form.addView(targetPreviews)
-                form.addView(panelButton("选择识别图片（多选）") {
-                    val pickerContent = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8)) }
-                    targets.forEach { target ->
-                        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-                        val check = CheckBox(this).apply {
-                            text = target.name
-                            isChecked = target.id in selectedTargetIds
-                            setOnCheckedChangeListener { _, checked ->
-                                if (checked) { if (target.id !in selectedTargetIds) selectedTargetIds.add(target.id) }
-                                else selectedTargetIds.remove(target.id)
-                                refreshTargetSummary()
-                                refreshPerTargetOffsets()
-                            }
-                        }
-                        val image = ImageView(this).apply {
-                            layoutParams = LinearLayout.LayoutParams(dp(64), dp(64)).apply { marginEnd = dp(8) }
-                            scaleType = ImageView.ScaleType.CENTER_CROP
-                            AutomationStore.loadImageTarget(this@AutoClickService, target)?.let { setImageBitmap(it) }
-                            contentDescription = "点击查看大图：" + target.name
-                            setOnClickListener { showImageTargetPreview(target) }
-                        }
-                        row.addView(image); row.addView(check)
-                        pickerContent.addView(row)
+                form.addView(panelButton("选择识别图片（多选，可按分组/标签筛选）") {
+                    showImageTargetPicker("选择识别目标", targets, selectedTargetIds.toSet()) { chosen ->
+                        selectedTargetIds.clear()
+                        selectedTargetIds.addAll(chosen)
+                        refreshTargetSummary()
+                        refreshPerTargetOffsets()
                     }
-                    val picker = AlertDialog.Builder(this).setTitle("选择识别目标（点击缩略图看大图）")
-                        .setView(ScrollView(this).apply { addView(pickerContent) })
-                        .setPositiveButton("完成", null).setNegativeButton("取消", null).create()
-                    showOverlayDialog(picker)
                 })
                 form.addView(panelButton("＋ 新增识别图片（截图框选）") {
                     editDialog?.dismiss()
@@ -990,6 +971,7 @@ class AutoClickService : AccessibilityService() {
                     waitForClickCompletion = waitForClickCompletion,
                     delayMs = lv(stepDelay, old.delayMs).coerceIn(0L, 600_000L),
                     preClickDelayMs = lv(preClickDelay, old.preClickDelayMs).coerceIn(0L, 600_000L),
+                    note = noteInput?.text?.toString()?.trim().orEmpty(),
                     offsetX = selectedOffsetX.coerceIn(-10000, 10000),
                     offsetY = selectedOffsetY.coerceIn(-10000, 10000),
                     targetOffsets = selectedTargetOffsets.filterKeys { it in selectedTargetIds }
