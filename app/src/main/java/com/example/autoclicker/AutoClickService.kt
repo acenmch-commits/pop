@@ -1041,7 +1041,9 @@ class AutoClickService : AccessibilityService() {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8)) }
         root.addView(panelText("集中管理公共识别图库。删除会同步解除任务和流程中的引用。", 11f, false))
         root.addView(panelButton("＋ 新增识别目标（截图框选）") {
-            captureAndSelectTemplate(AutomationMode.IMAGE) { showImageTargetManager() }
+            captureAndSelectTemplate(AutomationMode.IMAGE) {
+                handler.postDelayed({ showImageTargetManager() }, 350L)
+            }
         })
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         targets.forEach { target ->
