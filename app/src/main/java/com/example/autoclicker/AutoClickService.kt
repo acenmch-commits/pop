@@ -2318,8 +2318,11 @@ class AutoClickService : AccessibilityService() {
                 // A screenshot crop always creates one permanent gallery item.
                 val saved = AutomationStore.addImageTarget(this, selected)
                 selected.recycle()
-                if (saved != null && returnMode == AutomationMode.IMAGE &&
-                    AutomationStore.activeTaskName(this).isNotBlank()) {
+                val activeName = AutomationStore.activeTaskName(this)
+                val activeImageTask = AutomationStore.taskProfiles(this).any {
+                    it.name.equals(activeName, true) && it.mode == AutomationMode.IMAGE
+                }
+                if (saved != null && returnMode == AutomationMode.IMAGE && activeImageTask) {
                     AutomationStore.addImageTargetToActiveTask(this, saved)
                 }
                 onTargetSaved?.invoke(saved)
