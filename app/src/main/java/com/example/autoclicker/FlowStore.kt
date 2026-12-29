@@ -28,7 +28,8 @@ data class FlowNode(
     val noMatchUpSwipe: Boolean = false,
     val waitForClickCompletion: Boolean = true,
     val delayMs: Long = 0L,
-    val preClickDelayMs: Long = 0L
+    val preClickDelayMs: Long = 0L,
+    val note: String = ""
 ) {
     fun toJson() = JSONObject().apply {
         put("id", id); put("action", action.name)
@@ -47,6 +48,7 @@ data class FlowNode(
         put("noMatchUpSwipe", noMatchUpSwipe)
         put("waitForClickCompletion", waitForClickCompletion); put("delayMs", delayMs)
         put("preClickDelayMs", preClickDelayMs)
+        put("note", note)
     }
 
     fun label(index: Int, targetName: String = targetId): String {
@@ -132,6 +134,7 @@ object FlowStore {
             put(JSONObject().apply {
                 put("id", target.id); put("name", target.name); put("fileName", target.fileName)
                 put("clickOffsetX", target.clickOffsetX); put("clickOffsetY", target.clickOffsetY)
+                put("groups", JSONArray(target.groups.distinct())); put("tags", JSONArray(target.tags.distinct()))
             })
         }
     }.toString()
@@ -144,7 +147,9 @@ object FlowStore {
                 val id = item.optString("id"); val fileName = item.optString("fileName")
                 if (id.isNotBlank() && fileName.isNotBlank()) add(ImageTarget(
                     id, item.optString("name", "识别目标"), fileName,
-                    item.optInt("clickOffsetX", 0), item.optInt("clickOffsetY", 0)
+                    item.optInt("clickOffsetX", 0), item.optInt("clickOffsetY", 0),
+                    item.optJSONArray("groups")?.let { a -> (0 until a.length()).map { a.optString(it) }.filter(String::isNotBlank) } ?: emptyList(),
+                    item.optJSONArray("tags")?.let { a -> (0 until a.length()).map { a.optString(it) }.filter(String::isNotBlank) } ?: emptyList()
                 ))
             }
         }
@@ -200,6 +205,26 @@ object FlowStore {
         val saved = saveCurrent(context, nodes, targets)
         if (saved) setActiveProfileName(context, name)
         return saved
+    }
+
+    fun removeImageTargetReferences(context: Context, targetId: String): Boolean {
+        fun clean(nodes: List<FlowNode>) = nodes.map { node ->
+            val ids = node.targetIds.filterNot { it == targetId }
+            node.copy(targetId = if (node.targetId == targetId) ids.firstOrNull().orEmpty() else node.targetId,
+                targetIds = ids, targetOffsets = node.targetOffsets - targetId)
+        }
+        val old = runCatching { JSONArray(prefs(context).getString(PROFILES, "[]") ?: "[]") }.getOrNull() ?: JSONArray()
+        val updated = JSONArray()
+        for (i in 0 until old.length()) {
+            val item = old.optJSONObject(i) ?: continue
+            item.put("nodes", JSONArray(encode(clean(parse(item.optJSONArray("nodes")?.toString() ?: "[]")))))
+            item.put("imageTargets", JSONArray(encodeTargets(decodeTargets(item.optJSONArray("imageTargets")?.toString() ?: "[]").filterNot { it.id == targetId })))
+            updated.put(item)
+        }
+        return prefs(context).edit()
+            .putString(CURRENT, encode(clean(loadCurrent(context))))
+            .putString(CURRENT_TARGETS, encodeTargets(currentImageTargets(context).filterNot { it.id == targetId }))
+            .putString(PROFILES, updated.toString()).commit()
     }
 
     fun deleteProfile(context: Context, name: String): Boolean {
@@ -265,7 +290,8 @@ object FlowStore {
                     noMatchUpSwipe = item.optBoolean("noMatchUpSwipe", false),
                     waitForClickCompletion = item.optBoolean("waitForClickCompletion", true),
                     delayMs = item.optLong("delayMs", 0L).coerceIn(0L, 600_000L),
-                    preClickDelayMs = item.optLong("preClickDelayMs", 0L).coerceIn(0L, 600_000L)
+                    preClickDelayMs = item.optLong("preClickDelayMs", 0L).coerceIn(0L, 600_000L),
+                    note = item.optString("note", "")
                 ))
             }
         }
