@@ -766,7 +766,7 @@ class AutoClickService : AccessibilityService() {
         // A named task is the durable working copy: every accepted editor change
         // updates both the current draft and its active named profile immediately.
         val activeName = FlowStore.activeProfileName(this)
-        if (activeName.isNotBlank() && flowEditorNodes.isNotEmpty()) {
+        if (activeName.isNotBlank()) {
             if (!FlowStore.saveProfile(this, activeName, flowEditorNodes, targets)) return false
         }
         return true
