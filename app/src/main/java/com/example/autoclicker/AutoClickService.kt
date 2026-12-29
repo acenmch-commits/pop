@@ -854,13 +854,22 @@ class AutoClickService : AccessibilityService() {
         var waitForClickCompletion = old.waitForClickCompletion
         var editDialog: AlertDialog? = null
         stepDelay = field("本步骤完成后的延迟（毫秒，0 = 不延迟）", old.delayMs.toString())
-        noteInput = field("步骤备注（说明此步骤的用途，显示在步骤名称旁）", old.note)
+        form.addView(panelText("步骤备注（说明此步骤的用途，显示在步骤名称旁）", 11f, false))
+        noteInput = panelInput(old.note).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            setSingleLine(false)
+            minLines = 2
+        }
+        form.addView(noteInput)
         when (old.action) {
             FlowAction.CLICK -> {
                 form.addView(panelText("当前点击位置：${old.x.toInt()}, ${old.y.toInt()}", 11f, false))
                 form.addView(panelButton("显示悬浮定位按钮，拖动到点击位置") {
                     editDialog?.dismiss()
-                    beginFlowClickPointSelection(index, old)
+                    beginFlowClickPointSelection(index, old.copy(
+                        note = noteInput?.text?.toString()?.trim().orEmpty(),
+                        delayMs = stepDelay?.text?.toString()?.toLongOrNull()?.coerceIn(0L, 600_000L) ?: old.delayMs
+                    ))
                 })
                 repeats = field("连续点击次数", old.repeatCount.toString())
                 duration = field("单次按压时长（毫秒）", old.durationMs.toString())
@@ -1129,7 +1138,10 @@ class AutoClickService : AccessibilityService() {
                     }
                 })
             }
-            container.addView(row)
+            container.addView(android.widget.HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(row)
+            })
         }
         renderTargets = {
             targetBox.removeAllViews()
