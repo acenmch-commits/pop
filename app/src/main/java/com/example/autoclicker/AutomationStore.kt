@@ -54,7 +54,9 @@ data class ImageTarget(
     val name: String,
     val fileName: String,
     val clickOffsetX: Int = 0,
-    val clickOffsetY: Int = 0
+    val clickOffsetY: Int = 0,
+    val groups: List<String> = emptyList(),
+    val tags: List<String> = emptyList()
 )
 
 object AutomationStore {
@@ -184,6 +186,7 @@ object AutomationStore {
                     put(JSONObject().apply {
                         put("id", target.id); put("name", target.name); put("fileName", target.fileName)
                         put("clickOffsetX", target.clickOffsetX); put("clickOffsetY", target.clickOffsetY)
+                    put("groups", JSONArray(target.groups.distinct())); put("tags", JSONArray(target.tags.distinct()))
                     })
                 }
             })
@@ -269,7 +272,8 @@ object AutomationStore {
                 val id = item.optString("id"); val fileName = item.optString("fileName")
                 if (id.isNotBlank() && fileName.isNotBlank()) add(ImageTarget(id,
                     item.optString("name", "识别目标"), fileName,
-                    item.optInt("clickOffsetX", 0), item.optInt("clickOffsetY", 0)))
+                    item.optInt("clickOffsetX", 0), item.optInt("clickOffsetY", 0),
+                    parseStringList(item.optJSONArray("groups")), parseStringList(item.optJSONArray("tags"))))
             }
         }
     }
@@ -357,7 +361,9 @@ object AutomationStore {
                                 name.ifBlank { "识别目标" },
                                 fileName,
                                 item.optInt("clickOffsetX", 0),
-                                item.optInt("clickOffsetY", 0)
+                                item.optInt("clickOffsetY", 0),
+                                parseStringList(item.optJSONArray("groups")),
+                                parseStringList(item.optJSONArray("tags"))
                             )
                         )
                     }
@@ -406,7 +412,8 @@ object AutomationStore {
                 if (id.isNotBlank() && fileName.isNotBlank() && !metadataById.containsKey(id)) {
                     metadataById[id] = ImageTarget(
                         id, item.optString("name", "识别目标").ifBlank { "识别目标" },
-                        fileName, item.optInt("clickOffsetX", 0), item.optInt("clickOffsetY", 0)
+                        fileName, item.optInt("clickOffsetX", 0), item.optInt("clickOffsetY", 0),
+                        parseStringList(item.optJSONArray("groups")), parseStringList(item.optJSONArray("tags"))
                     )
                 }
             }
@@ -449,6 +456,8 @@ object AutomationStore {
                 put("fileName", target.fileName)
                 put("clickOffsetX", target.clickOffsetX)
                 put("clickOffsetY", target.clickOffsetY)
+                put("groups", JSONArray(target.groups.distinct()))
+                put("tags", JSONArray(target.tags.distinct()))
             })
         }
         return prefs(context).edit().putString(KEY_IMAGE_TARGETS, array.toString()).commit()
@@ -466,6 +475,7 @@ object AutomationStore {
                 targets.forEach { target -> put(JSONObject().apply {
                     put("id", target.id); put("name", target.name); put("fileName", target.fileName)
                     put("clickOffsetX", target.clickOffsetX); put("clickOffsetY", target.clickOffsetY)
+                    put("groups", JSONArray(target.groups.distinct())); put("tags", JSONArray(target.tags.distinct()))
                 }) }
             })
             found = true
@@ -538,6 +548,46 @@ object AutomationStore {
             }
         }
         return saveImageTargets(context, updated)
+    }
+
+    private fun parseStringList(array: JSONArray?): List<String> =
+        if (array == null) emptyList() else buildList {
+            for (i in 0 until array.length()) array.optString(i).trim()
+                .takeIf { it.isNotBlank() }?.let { add(it) }
+        }.distinct()
+
+    fun updateImageTargetMetadata(context: Context, targetId: String, name: String, groups: List<String>, tags: List<String>): Boolean {
+        val current = loadImageTargets(context)
+        if (current.none { it.id == targetId }) return false
+        return saveImageTargets(context, current.map { target ->
+            if (target.id == targetId) target.copy(
+                name = name.trim().ifBlank { target.name },
+                groups = groups.map(String::trim).filter(String::isNotBlank).distinct(),
+                tags = tags.map(String::trim).filter(String::isNotBlank).distinct()
+            ) else target
+        })
+    }
+
+    fun deleteImageTarget(context: Context, targetId: String): Boolean {
+        val targets = loadImageTargets(context)
+        val target = targets.firstOrNull { it.id == targetId } ?: return false
+        if (!saveImageTargets(context, targets.filterNot { it.id == targetId })) return false
+        val profiles = runCatching { JSONArray(prefs(context).getString(KEY_TASK_PROFILES, "[]") ?: "[]") }
+            .getOrNull() ?: JSONArray()
+        for (i in 0 until profiles.length()) {
+            val item = profiles.optJSONObject(i) ?: continue
+            val refs = item.optJSONArray("imageTargets") ?: continue
+            item.put("imageTargets", JSONArray().apply {
+                for (j in 0 until refs.length()) {
+                    val ref = refs.optJSONObject(j) ?: continue
+                    if (ref.optString("id") != targetId) put(ref)
+                }
+            })
+        }
+        prefs(context).edit().putString(KEY_TASK_PROFILES, profiles.toString()).commit()
+        FlowStore.removeImageTargetReferences(context, targetId)
+        File(context.filesDir, target.fileName).delete()
+        return true
     }
 
     fun imageNoMatchUpSwipeEnabled(context: Context): Boolean =
