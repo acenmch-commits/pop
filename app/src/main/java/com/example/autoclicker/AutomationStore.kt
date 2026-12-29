@@ -516,9 +516,11 @@ object AutomationStore {
     }
 
     fun loadAvailableImageTargets(context: Context): List<ImageTarget> {
-        val candidates = FlowStore.activeProfileImageTargets(context) +
-            FlowStore.currentImageTargets(context) + loadImageTargets(context) +
-            taskProfiles(context).flatMap { it.imageTargets } + FlowStore.referencedImageTargets(context)
+        // The shared gallery is authoritative for current names, groups and tags.
+        // Profile snapshots remain fallback metadata for legacy/missing gallery entries.
+        val candidates = loadImageTargets(context) + FlowStore.activeProfileImageTargets(context) +
+            FlowStore.currentImageTargets(context) + taskProfiles(context).flatMap { it.imageTargets } +
+            FlowStore.referencedImageTargets(context)
         return candidates.distinctBy { it.id }.filter { target ->
             File(context.filesDir, target.fileName).let { it.exists() && it.length() > 0L }
         }
