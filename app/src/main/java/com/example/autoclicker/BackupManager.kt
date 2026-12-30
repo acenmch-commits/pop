@@ -123,7 +123,6 @@ object BackupManager {
         val oldGallery = runCatching { JSONArray(existingAuto.getString("image_targets","[]")) }.getOrDefault(JSONArray())
         val idMap = HashMap<String,String>()
         val fileMap = HashMap<String,String>()
-        val targetNameMap = HashMap<String,String>()
         val importedTargets = JSONArray()
         val targets = manifest.optJSONArray("targets") ?: JSONArray()
         for(i in 0 until targets.length()) {
@@ -135,7 +134,6 @@ object BackupManager {
             require(bytes.isNotEmpty() && bytes.size <= 20*1024*1024) { "识别图片无效或过大" }
             FileOutputStream(File(context.filesDir,base)).use { it.write(bytes) }
             val newName=unique(t.optString("name","识别目标"))
-            targetNameMap[t.optString("name","识别目标")]=newName
             t.put("id",newId).put("fileName",base).put("name",newName)
             importedTargets.put(t)
         }
@@ -145,7 +143,7 @@ object BackupManager {
                 while(keys.hasNext()) { val k=keys.next(); val nk=idMap[k] ?: k; out.put(nk,remap(value.get(k))) }
             }
             is JSONArray -> JSONArray().also { out -> for(i in 0 until value.length()) out.put(remap(value.get(i))) }
-            is String -> idMap[value] ?: fileMap[value] ?: targetNameMap[value] ?: value
+            is String -> idMap[value] ?: fileMap[value] ?: value
             else -> value
         }
         fun mergeProfiles(incoming: JSONArray, currentRaw: String?): String {
