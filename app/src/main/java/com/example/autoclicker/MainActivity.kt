@@ -1,6 +1,7 @@
 package com.example.autoclicker
 
 import android.content.Context
+import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
@@ -17,6 +18,10 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 
 class MainActivity : AppCompatActivity() {
+    private val REQUEST_EXPORT = 4101
+    private val REQUEST_IMPORT = 4102
+    private var exportTasks: Set<String>? = null
+    private var exportFlows: Set<String>? = null
     private lateinit var permissionStatus: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -86,11 +91,87 @@ class MainActivity : AppCompatActivity() {
         })
         content.addView(controlCard, marginBottom(16))
 
+        val backupCard = card()
+        backupCard.addView(text("数据迁移与备份", 18f, Color.rgb(31, 41, 64), true))
+        backupCard.addView(text(
+            "将任务、流程和识别图片打包为一个备份文件。导入时会与本机数据合并，不会覆盖已有任务。",
+            14f, Color.rgb(93, 104, 126)
+        ).apply { setPadding(0, dp(8), 0, dp(8)) })
+        backupCard.addView(button("导出数据") { showExportOptions() })
+        backupCard.addView(button("导入备份文件") { openImportPicker() })
+        content.addView(backupCard, marginBottom(16))
+
         content.addView(text(
             "图片识别需要 Android 11（API 30）或更高版本。截图与识别模板仅在本机处理和保存，不会上传。录制模式记录屏幕点击坐标，录制期间的点按仅记录位置，不会同时操作底层页面。",
             12f, Color.rgb(128, 137, 154)
         ).apply { setPadding(dp(2), dp(4), dp(2), 0) })
         return scroll
+    }
+
+    private fun showExportOptions() {
+        AlertDialog.Builder(this).setTitle("选择导出方式")
+            .setItems(arrayOf("全量导出（所有任务、流程和图库）", "选定导出（选择任务和流程）")) { _, which ->
+                if (which == 0) {
+                    exportTasks = null; exportFlows = null; createExportFile()
+                } else showTaskSelection()
+            }.show()
+    }
+
+    private fun showTaskSelection() {
+        val tasks = AutomationStore.taskProfiles(this).map { it.name }
+        val checked = BooleanArray(tasks.size)
+        AlertDialog.Builder(this).setTitle("选择要导出的任务")
+            .setMultiChoiceItems(tasks.toTypedArray(), checked) { _, index, value -> checked[index] = value }
+            .setPositiveButton("下一步") { _, _ ->
+                exportTasks = tasks.filterIndexed { i, _ -> checked[i] }.toSet()
+                showFlowSelection()
+            }.setNegativeButton("取消", null).show()
+    }
+
+    private fun showFlowSelection() {
+        val flows = FlowStore.profiles(this).map { it.first }
+        val checked = BooleanArray(flows.size)
+        AlertDialog.Builder(this).setTitle("选择要导出的流程")
+            .setMultiChoiceItems(flows.toTypedArray(), checked) { _, index, value -> checked[index] = value }
+            .setPositiveButton("导出") { _, _ ->
+                exportFlows = flows.filterIndexed { i, _ -> checked[i] }.toSet()
+                createExportFile()
+            }.setNegativeButton("取消", null).show()
+    }
+
+    private fun createExportFile() {
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/zip"
+            putExtra(Intent.EXTRA_TITLE, "Pop备份-${System.currentTimeMillis()}.popbackup")
+        }
+        startActivityForResult(intent, REQUEST_EXPORT)
+    }
+
+    private fun openImportPicker() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
+        startActivityForResult(intent, REQUEST_IMPORT)
+    }
+
+    @Deprecated("Deprecated in Android API; retained for broad device compatibility")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        try {
+            if (requestCode == REQUEST_EXPORT) {
+                val count = BackupManager.export(this, uri, exportTasks, exportFlows)
+                Toast.makeText(this, "导出成功，已打包 $count 张识别图片", Toast.LENGTH_LONG).show()
+            } else if (requestCode == REQUEST_IMPORT) {
+                val result = BackupManager.import(this, uri)
+                Toast.makeText(this, result, Toast.LENGTH_LONG).show()
+            }
+        } catch (e: Exception) {
+            Toast.makeText(this, "操作失败：${e.message ?: "文件无效"}", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun card() = LinearLayout(this).apply {
