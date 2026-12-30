@@ -22,8 +22,10 @@ object BackupManager {
         val selected = selectedTasks != null || selectedFlows != null
         val a = JSONObject()
         val f = JSONObject()
-        auto.forEach { (k,v) -> if (v is String) a.put(k,v) else if (!selected) a.put(k, JSONObject.wrap(v)) }
-        flow.forEach { (k,v) -> if (v is String) f.put(k,v) else if (!selected) f.put(k, JSONObject.wrap(v)) }
+        if (!selected) {
+            auto.forEach { (k,v) -> a.put(k, JSONObject.wrap(v)) }
+            flow.forEach { (k,v) -> f.put(k, JSONObject.wrap(v)) }
+        }
         if (selected) {
             a.put("task_profiles", filterArray(auto["task_profiles"] as? String, selectedTasks.orEmpty()))
             f.put("flow_profiles", filterArray(flow["flow_profiles"] as? String, selectedFlows.orEmpty()))
@@ -38,7 +40,6 @@ object BackupManager {
             }
         }
         if (selected) {
-            collect(auto["image_targets"] as? String)
             val taskArray = runCatching { JSONArray(a.optString("task_profiles","[]")) }.getOrNull() ?: JSONArray()
             for (i in 0 until taskArray.length()) collect(taskArray.optJSONObject(i)?.optJSONArray("imageTargets")?.toString())
             val flowArray = runCatching { JSONArray(f.optString("flow_profiles","[]")) }.getOrNull() ?: JSONArray()
@@ -122,6 +123,7 @@ object BackupManager {
         val oldGallery = runCatching { JSONArray(existingAuto.getString("image_targets","[]")) }.getOrDefault(JSONArray())
         val idMap = HashMap<String,String>()
         val fileMap = HashMap<String,String>()
+        val targetNameMap = HashMap<String,String>()
         val importedTargets = JSONArray()
         val targets = manifest.optJSONArray("targets") ?: JSONArray()
         for(i in 0 until targets.length()) {
@@ -132,7 +134,9 @@ object BackupManager {
             val bytes=entries[t.optString("entry")] ?: error("备份缺少图片：$oldFile")
             require(bytes.isNotEmpty() && bytes.size <= 20*1024*1024) { "识别图片无效或过大" }
             FileOutputStream(File(context.filesDir,base)).use { it.write(bytes) }
-            t.put("id",newId).put("fileName",base).put("name",unique(t.optString("name","识别目标")))
+            val newName=unique(t.optString("name","识别目标"))
+            targetNameMap[t.optString("name","识别目标")]=newName
+            t.put("id",newId).put("fileName",base).put("name",newName)
             importedTargets.put(t)
         }
         fun remap(value: Any?): Any? = when(value) {
@@ -141,7 +145,7 @@ object BackupManager {
                 while(keys.hasNext()) { val k=keys.next(); val nk=idMap[k] ?: k; out.put(nk,remap(value.get(k))) }
             }
             is JSONArray -> JSONArray().also { out -> for(i in 0 until value.length()) out.put(remap(value.get(i))) }
-            is String -> idMap[value] ?: fileMap[value] ?: value
+            is String -> idMap[value] ?: fileMap[value] ?: targetNameMap[value] ?: value
             else -> value
         }
         fun mergeProfiles(incoming: JSONArray, currentRaw: String?): String {
@@ -163,9 +167,31 @@ object BackupManager {
         val fe=existingFlow.edit().putString("flow_profiles",flowProfiles)
         if (!manifest.optBoolean("selected")) {
             val keys=auto.keys()
-            while(keys.hasNext()) { val k=keys.next(); if(k!="task_profiles" && k!="image_targets" && !existingAuto.contains(k)) ae.putString(k,auto.optString(k)) }
+            while(keys.hasNext()) {
+                val k=keys.next()
+                if(k=="task_profiles" || k=="image_targets" || existingAuto.contains(k)) continue
+                when(val v=auto.get(k)) {
+                    is Boolean -> ae.putBoolean(k,v)
+                    is Int -> ae.putInt(k,v)
+                    is Long -> ae.putLong(k,v)
+                    is Float -> ae.putFloat(k,v)
+                    is Number -> ae.putLong(k,v.toLong())
+                    else -> ae.putString(k,v.toString())
+                }
+            }
             val fkeys=flows.keys()
-            while(fkeys.hasNext()) { val k=fkeys.next(); if(k!="flow_profiles" && !existingFlow.contains(k)) fe.putString(k,flows.optString(k)) }
+            while(fkeys.hasNext()) {
+                val k=fkeys.next()
+                if(k=="flow_profiles" || existingFlow.contains(k)) continue
+                when(val v=flows.get(k)) {
+                    is Boolean -> fe.putBoolean(k,v)
+                    is Int -> fe.putInt(k,v)
+                    is Long -> fe.putLong(k,v)
+                    is Float -> fe.putFloat(k,v)
+                    is Number -> fe.putLong(k,v.toLong())
+                    else -> fe.putString(k,v.toString())
+                }
+            }
         }
         check(ae.commit() && fe.commit()) { "保存导入数据失败" }
         return "导入完成：新增 ${taskIncoming.length()} 个任务、${flowIncoming.length()} 个流程、${importedTargets.length()} 张识别图片。原有数据已保留。"
