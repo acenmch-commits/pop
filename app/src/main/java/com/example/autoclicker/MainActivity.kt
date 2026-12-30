@@ -22,6 +22,7 @@ class MainActivity : AppCompatActivity() {
     private val REQUEST_IMPORT = 4102
     private var exportTasks: Set<String>? = null
     private var exportFlows: Set<String>? = null
+    private data class ExportItem(val name: String, val isFlow: Boolean)
     private lateinit var permissionStatus: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -109,34 +110,47 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showExportOptions() {
+        val tasks = AutomationStore.taskProfiles(this)
+        val flows = FlowStore.profiles(this)
         AlertDialog.Builder(this).setTitle("选择导出方式")
-            .setItems(arrayOf("全量导出（所有任务、流程和图库）", "选定导出（选择任务和流程）")) { _, which ->
+            .setItems(arrayOf(
+                "全量导出（全部 ${tasks.size} 个任务、${flows.size} 个流程及图库）",
+                "选定导出（从全部任务和流程中勾选）"
+            )) { _, which ->
                 if (which == 0) {
-                    exportTasks = null; exportFlows = null; createExportFile()
-                } else showTaskSelection()
+                    exportTasks = null
+                    exportFlows = null
+                    createExportFile()
+                } else showExportSelection(tasks.map { ExportItem(it.name, false) } +
+                    flows.map { ExportItem(it.first, true) })
             }.show()
     }
 
-    private fun showTaskSelection() {
-        val tasks = AutomationStore.taskProfiles(this).map { it.name }
-        val checked = BooleanArray(tasks.size)
-        AlertDialog.Builder(this).setTitle("选择要导出的任务")
-            .setMultiChoiceItems(tasks.toTypedArray(), checked) { _, index, value -> checked[index] = value }
-            .setPositiveButton("下一步") { _, _ ->
-                exportTasks = tasks.filterIndexed { i, _ -> checked[i] }.toSet()
-                showFlowSelection()
-            }.setNegativeButton("取消", null).show()
-    }
-
-    private fun showFlowSelection() {
-        val flows = FlowStore.profiles(this).map { it.first }
-        val checked = BooleanArray(flows.size)
-        AlertDialog.Builder(this).setTitle("选择要导出的流程")
-            .setMultiChoiceItems(flows.toTypedArray(), checked) { _, index, value -> checked[index] = value }
-            .setPositiveButton("导出") { _, _ ->
-                exportFlows = flows.filterIndexed { i, _ -> checked[i] }.toSet()
-                createExportFile()
-            }.setNegativeButton("取消", null).show()
+    private fun showExportSelection(items: List<ExportItem>) {
+        if (items.isEmpty()) {
+            Toast.makeText(this, "当前没有已保存的任务或流程可供选择导出", Toast.LENGTH_LONG).show()
+            return
+        }
+        val labels = items.map {
+            (if (it.isFlow) "【流程】" else "【普通任务】") + it.name
+        }.toTypedArray()
+        val checked = BooleanArray(items.size)
+        AlertDialog.Builder(this)
+            .setTitle("选择要导出的任务和流程（共 ${items.size} 项）")
+            .setMultiChoiceItems(labels, checked) { _, index, value -> checked[index] = value }
+            .setPositiveButton("导出所选") { _, _ ->
+                exportTasks = items.filterIndexed { i, item -> checked[i] && !item.isFlow }
+                    .map { it.name }.toSet()
+                exportFlows = items.filterIndexed { i, item -> checked[i] && item.isFlow }
+                    .map { it.name }.toSet()
+                if (exportTasks!!.isEmpty() && exportFlows!!.isEmpty()) {
+                    Toast.makeText(this, "请至少选择一个任务或流程", Toast.LENGTH_SHORT).show()
+                } else {
+                    createExportFile()
+                }
+            }
+            .setNegativeButton("取消", null)
+            .show()
     }
 
     private fun createExportFile() {
