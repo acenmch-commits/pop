@@ -29,7 +29,8 @@ data class FlowNode(
     val waitForClickCompletion: Boolean = true,
     val delayMs: Long = 0L,
     val preClickDelayMs: Long = 0L,
-    val note: String = ""
+    val note: String = "",
+    val enabled: Boolean = true
 ) {
     fun toJson() = JSONObject().apply {
         put("id", id); put("action", action.name)
@@ -48,7 +49,7 @@ data class FlowNode(
         put("noMatchUpSwipe", noMatchUpSwipe)
         put("waitForClickCompletion", waitForClickCompletion); put("delayMs", delayMs)
         put("preClickDelayMs", preClickDelayMs)
-        put("note", note)
+        put("note", note); put("enabled", enabled)
     }
 
     fun label(index: Int, targetName: String = targetId): String {
@@ -291,7 +292,8 @@ object FlowStore {
                     waitForClickCompletion = item.optBoolean("waitForClickCompletion", true),
                     delayMs = item.optLong("delayMs", 0L).coerceIn(0L, 600_000L),
                     preClickDelayMs = item.optLong("preClickDelayMs", 0L).coerceIn(0L, 600_000L),
-                    note = item.optString("note", "")
+                    note = item.optString("note", ""),
+                    enabled = item.optBoolean("enabled", true)
                 ))
             }
         }
