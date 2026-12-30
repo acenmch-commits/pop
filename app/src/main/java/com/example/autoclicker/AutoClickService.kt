@@ -596,8 +596,19 @@ class AutoClickService : AccessibilityService() {
                 background = rounded(Color.WHITE, 8)
             }
             val targetName = AutomationStore.loadAvailableImageTargets(this).firstOrNull { it.id == node.targetId }?.name ?: node.targetId
-            card.addView(panelText(node.label(index, targetName) + node.note.takeIf { it.isNotBlank() }?.let { "  ·  $it" }.orEmpty(), 12f, true))
+            card.addView(panelText(
+                (if (node.enabled) "" else "【已禁用】") +
+                    node.label(index, targetName) + node.note.takeIf { it.isNotBlank() }?.let { "  ·  $it" }.orEmpty(),
+                12f, true
+            ))
             val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            controls.addView(panelButton(if (node.enabled) "禁用" else "启用") {
+                if (index in flowEditorNodes.indices) {
+                    flowEditorNodes[index] = flowEditorNodes[index].copy(enabled = !flowEditorNodes[index].enabled)
+                    if (persistFlowNodes()) renderFlowEditor()
+                    else Toast.makeText(this, "步骤状态保存失败", Toast.LENGTH_SHORT).show()
+                }
+            }, LinearLayout.LayoutParams(0, -2, 0.9f))
             controls.addView(panelButton("设置") {
                 card.animate().scaleX(0.97f).scaleY(0.97f).setDuration(90).withEndAction {
                     card.animate().scaleX(1f).scaleY(1f).setDuration(90).start()
@@ -1629,6 +1640,25 @@ class AutoClickService : AccessibilityService() {
             return
         }
         val node = flowNodes[flowIndex]
+        if (!node.enabled) {
+            // A disabled loop-start must bypass its entire matching block; otherwise
+            // the still-enabled loop-end would execute without a loop frame.
+            if (node.action == FlowAction.LOOP_START) {
+                val endIndex = (flowIndex + 1 until flowNodes.size).firstOrNull {
+                    flowNodes[it].action == FlowAction.LOOP_END && flowNodes[it].loopId == node.loopId
+                }
+                flowIndex = if (endIndex != null) endIndex + 1 else flowIndex + 1
+            } else if (node.action == FlowAction.LOOP_END) {
+                val frame = flowLoopStack.lastOrNull()
+                if (frame != null && frame.endIndex == flowIndex) flowLoopStack.removeLast()
+                flowIndex++
+            } else {
+                flowIndex++
+            }
+            flowClickRemaining = 0
+            scheduleFlowNext(node, generation)
+            return
+        }
         when (node.action) {
             FlowAction.CLICK -> {
                 if (flowClickRemaining <= 0) flowClickRemaining = node.repeatCount.coerceAtLeast(1)
