@@ -49,10 +49,10 @@ class AutoClickService : AccessibilityService() {
     private fun dispatchGestureSafely(
         gesture: GestureDescription,
         callback: GestureResultCallback,
-        executor: java.util.concurrent.Executor? = null
+        callbackHandler: Handler? = null
     ): Boolean {
         return try {
-            dispatchGesture(gesture, callback, executor)
+            dispatchGesture(gesture, callback, callbackHandler)
         } catch (error: Exception) {
             Log.e(SERVICE_TAG, "dispatchGesture failed; the action will be retried", error)
             false
