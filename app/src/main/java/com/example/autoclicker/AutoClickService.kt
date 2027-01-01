@@ -22,6 +22,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.util.DisplayMetrics
+import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -42,6 +43,25 @@ import kotlin.random.Random
 import java.util.UUID
 
 class AutoClickService : AccessibilityService() {
+    private companion object {
+        const val SERVICE_TAG = "PopAccessibility"
+    }
+
+    // Guard platform/OEM exceptions when accepting a gesture. Callers already retry
+    // when dispatchGesture returns false, so this prevents a transient API exception
+    // from terminating the AccessibilityService process.
+    private fun dispatchGestureSafely(
+        gesture: GestureDescription,
+        callback: GestureResultCallback
+    ): Boolean {
+        return try {
+            dispatchGesture(gesture, callback, handler)
+        } catch (error: Exception) {
+            Log.e(SERVICE_TAG, "dispatchGesture failed; the action will be retried", error)
+            false
+        }
+    }
+
     companion object {
         @Volatile
         var instance: AutoClickService? = null
@@ -1759,7 +1779,7 @@ class AutoClickService : AccessibilityService() {
                 onDispatched?.invoke()
             }
         }
-        val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
+        val accepted = dispatchGestureSafely(gesture, object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
                 if (!isRunActive(generation)) return
                 consecutiveGestureCancellations = 0
@@ -1981,7 +2001,7 @@ class AutoClickService : AccessibilityService() {
             .addStroke(GestureDescription.StrokeDescription(path, 0L, duration))
             .build()
 
-        val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
+        val accepted = dispatchGestureSafely(gesture, object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
                 if (!isRunActive(generation)) return
                 consecutiveGestureCancellations = 0
@@ -2114,7 +2134,7 @@ class AutoClickService : AccessibilityService() {
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0L, 60L))
             .build()
-        val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
+        val accepted = dispatchGestureSafely(gesture, object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
                 if (!isRunActive(generation)) return
                 consecutiveGestureCancellations = 0
@@ -2218,7 +2238,7 @@ class AutoClickService : AccessibilityService() {
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0L, 420L))
             .build()
-        val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
+        val accepted = dispatchGestureSafely(gesture, object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
                 if (!isRunActive(generation)) return
                 consecutiveGestureCancellations = 0
