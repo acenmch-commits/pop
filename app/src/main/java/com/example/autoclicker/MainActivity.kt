@@ -1,6 +1,7 @@
 package com.example.autoclicker
 
 import android.content.Context
+import android.content.ComponentName
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
@@ -76,8 +77,15 @@ class MainActivity : AppCompatActivity() {
         ).apply { setPadding(0, dp(8), 0, dp(12)) })
         controlCard.addView(button("打开悬浮控制面板") {
             val service = AutoClickService.instance
-            if (service == null) {
-                Toast.makeText(this, "请先开启无障碍服务", Toast.LENGTH_SHORT).show()
+            if (!isAccessibilityEnabled()) {
+                Toast.makeText(this, "请先开启 Pop 无障碍服务", Toast.LENGTH_SHORT).show()
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            } else if (service == null) {
+                Toast.makeText(
+                    this,
+                    "无障碍权限已开启，但服务当前未连接。请在系统设置中关闭后重新开启 Pop 无障碍服务。",
+                    Toast.LENGTH_LONG
+                ).show()
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             } else if (!Settings.canDrawOverlays(this)) {
                 startActivity(
@@ -221,18 +229,39 @@ class MainActivity : AppCompatActivity() {
         if (!::permissionStatus.isInitialized) return
         val accessibility = isAccessibilityEnabled()
         val overlay = Settings.canDrawOverlays(this)
-        permissionStatus.text = (if (accessibility) "✓ 无障碍服务：已开启" else "○ 无障碍服务：未开启") +
-            "\n" + (if (overlay) "✓ 悬浮窗权限：已开启" else "○ 悬浮窗权限：未开启")
+        val connected = AutoClickService.instance != null
+        permissionStatus.text =
+            (if (accessibility) "✓ 无障碍授权：已开启" else "○ 无障碍授权：未开启") +
+            "\\n" + (if (accessibility && connected) "✓ 服务连接：正常"
+                else if (accessibility) "⚠ 服务连接：未连接（请重新开关无障碍服务）"
+                else "— 服务连接：等待授权") +
+            "\\n" + (if (overlay) "✓ 悬浮窗权限：已开启" else "○ 悬浮窗权限：未开启")
     }
 
     private fun isAccessibilityEnabled(): Boolean {
+        // Some OEM AccessibilityManager implementations omit services from the
+        // feedback-filtered list. Read the system's enabled component setting first.
+        val enabledSetting = Settings.Secure.getInt(
+            contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0
+        ) == 1
+        val enabledComponents = Settings.Secure.getString(
+            contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ).orEmpty().split(':')
+        val target = ComponentName(this, AutoClickService::class.java)
+        val settingMatch = enabledComponents.any { entry ->
+            val component = ComponentName.unflattenFromString(entry.trim())
+            component == target || entry.trim() == target.flattenToString() ||
+                entry.trim() == target.flattenToShortString()
+        }
+        if (enabledSetting && settingMatch) return true
+
+        // Fallback for devices where the secure settings provider is restricted.
         val manager = getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
-        val enabledServices = manager.getEnabledAccessibilityServiceList(
+        return manager.getEnabledAccessibilityServiceList(
             android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK
-        )
-        return enabledServices.any {
+        ).any {
             it.resolveInfo.serviceInfo.packageName == packageName &&
-                it.resolveInfo.serviceInfo.name.endsWith("AutoClickService")
+                it.resolveInfo.serviceInfo.name == AutoClickService::class.java.name
         }
     }
 
