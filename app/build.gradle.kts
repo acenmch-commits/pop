@@ -36,8 +36,8 @@ android {
         applicationId = "com.example.autoclicker"
         minSdk = 24
         targetSdk = 34
-        versionCode = 39
-        versionName = "1.7.1"
+        versionCode = 40
+        versionName = "1.7.2"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
