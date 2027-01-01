@@ -57,7 +57,11 @@ object BackupManager {
             val name = target.optString("fileName")
             val file = File(context.filesDir, name)
             require(name.isNotBlank() && file.isFile && file.length() > 0L) { "识别图片文件缺失：$name" }
-            images.put(JSONObject().put("id", target.optString("id")).put("fileName", name).put("entry", "images/$name"))
+            val entryName = "images/$name"
+            // Store the archive entry on the target itself as well as in the
+            // images index. Older backups only have it in the images index.
+            target.put("entry", entryName)
+            images.put(JSONObject().put("id", target.optString("id")).put("fileName", name).put("entry", entryName))
         }
         val data = JSONObject().put("format", FORMAT).put("version", VERSION)
             .put("selected", selected).put("automation", a).put("flows", f).put("targets", JSONArray(targets.values))
@@ -124,13 +128,26 @@ object BackupManager {
         val idMap = HashMap<String,String>()
         val fileMap = HashMap<String,String>()
         val importedTargets = JSONArray()
+        // Backward compatibility: previous exporter wrote entry paths into
+        // manifest.images but omitted them from manifest.targets.
+        val imageEntriesByFileName = HashMap<String, String>()
+        val imageManifest = manifest.optJSONArray("images") ?: JSONArray()
+        for (i in 0 until imageManifest.length()) {
+            val image = imageManifest.optJSONObject(i) ?: continue
+            val fileName = image.optString("fileName")
+            val entryName = image.optString("entry")
+            if (fileName.isNotBlank() && entryName.isNotBlank()) {
+                imageEntriesByFileName[fileName] = entryName
+            }
+        }
         val targets = manifest.optJSONArray("targets") ?: JSONArray()
         for(i in 0 until targets.length()) {
             val t=targets.getJSONObject(i); val oldId=t.optString("id"); val oldFile=t.optString("fileName")
             val newId=UUID.randomUUID().toString()
             idMap[oldId]=newId
             val base="pop_target_$newId.png"; fileMap[oldFile]=base
-            val bytes=entries[t.optString("entry")] ?: error("备份缺少图片：$oldFile")
+            val entryName = t.optString("entry").ifBlank { imageEntriesByFileName[oldFile].orEmpty() }
+            val bytes = entries[entryName] ?: error("备份缺少图片：$oldFile（压缩包条目：" + entryName.ifBlank { "未记录" } + "）")
             require(bytes.isNotEmpty() && bytes.size <= 20*1024*1024) { "识别图片无效或过大" }
             FileOutputStream(File(context.filesDir,base)).use { it.write(bytes) }
             val newName=unique(t.optString("name","识别目标"))
