@@ -116,11 +116,16 @@ class AutoClickService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        Log.i(SERVICE_TAG, "Accessibility service connected")
         instance = this
-        windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        refreshFloatingControl()
-        ensureDefaultSinglePoint()
-        updatePointMarker()
+        runCatching {
+            windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            refreshFloatingControl()
+            ensureDefaultSinglePoint()
+            updatePointMarker()
+        }.onFailure {
+            Log.e(SERVICE_TAG, "Failed to initialize floating controls after service connection", it)
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -128,11 +133,24 @@ class AutoClickService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
-        // Transient accessibility interruptions must not discard the user's run.
-        // Gesture cancellation callbacks retry the interrupted action.
+        // OEMs may issue transient interrupts without disabling the service.
+        // Keep the overlay alive and re-check it after the interruption settles.
+        Log.w(SERVICE_TAG, "Accessibility service interrupted")
+        handler.postDelayed({
+            if (instance === this) {
+                runCatching {
+                    windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                    refreshFloatingControl()
+                    updatePointMarker()
+                }.onFailure {
+                    Log.e(SERVICE_TAG, "Failed to restore floating controls after interruption", it)
+                }
+            }
+        }, 500L)
     }
 
     override fun onDestroy() {
+        Log.w(SERVICE_TAG, "Accessibility service is being destroyed")
         stopAutomation()
         removeSettingsPanel()
         removeCaptureOverlay()
