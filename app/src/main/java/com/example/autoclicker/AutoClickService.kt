@@ -43,10 +43,6 @@ import kotlin.random.Random
 import java.util.UUID
 
 class AutoClickService : AccessibilityService() {
-    private companion object {
-        const val SERVICE_TAG = "PopAccessibility"
-    }
-
     // Guard platform/OEM exceptions when accepting a gesture. Callers already retry
     // when dispatchGesture returns false, so this prevents a transient API exception
     // from terminating the AccessibilityService process.
@@ -63,6 +59,8 @@ class AutoClickService : AccessibilityService() {
     }
 
     companion object {
+        const val SERVICE_TAG = "PopAccessibility"
+
         @Volatile
         var instance: AutoClickService? = null
             private set
