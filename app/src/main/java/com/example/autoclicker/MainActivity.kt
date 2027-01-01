@@ -232,10 +232,10 @@ class MainActivity : AppCompatActivity() {
         val connected = AutoClickService.instance != null
         permissionStatus.text =
             (if (accessibility) "✓ 无障碍授权：已开启" else "○ 无障碍授权：未开启") +
-            "\\n" + (if (accessibility && connected) "✓ 服务连接：正常"
+            "\n" + (if (accessibility && connected) "✓ 服务连接：正常"
                 else if (accessibility) "⚠ 服务连接：未连接（请重新开关无障碍服务）"
                 else "— 服务连接：等待授权") +
-            "\\n" + (if (overlay) "✓ 悬浮窗权限：已开启" else "○ 悬浮窗权限：未开启")
+            "\n" + (if (overlay) "✓ 悬浮窗权限：已开启" else "○ 悬浮窗权限：未开启")
     }
 
     private fun isAccessibilityEnabled(): Boolean {
